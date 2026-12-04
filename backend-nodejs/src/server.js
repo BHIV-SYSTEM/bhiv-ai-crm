@@ -31,6 +31,8 @@ import financialRoutes from './routes/financial.js';
 import notificationRoutes from './routes/notifications.js';
 import fieldAgentRoutes from './routes/fieldAgent.js';
 import fieldReviewsRoutes from './routes/fieldReviews.js';
+import salesmanRoutes from './routes/salesman.js';
+import adminSalesmanRoutes from './routes/adminSalesman.js';
 
 // Load environment variables
 dotenv.config();
@@ -162,6 +164,8 @@ app.use('/api/llm-query', llmQueryRoutes);
 app.use('/api/mitra', mitraRoutes);
 app.use('/api/field-agent', fieldAgentRoutes);
 app.use('/api/field-reviews', fieldReviewsRoutes);
+app.use('/api/salesman', salesmanRoutes);
+app.use('/api/admin/salesman', adminSalesmanRoutes);
 app.use('/setu', setuRoutes);
 app.use('/api/setu', setuRoutes);
 app.use('/v1/setu', setuRoutes);

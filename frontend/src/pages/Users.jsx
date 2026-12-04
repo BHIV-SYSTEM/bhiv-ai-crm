@@ -1,243 +1,397 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { 
-  UsersRound, Plus, Search, Filter, RefreshCw, Edit, Trash2,
-  Shield, UserCheck, Mail, Calendar, AlertTriangle, CheckCircle
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  UsersRound,
+  Plus,
+  Search,
+  RefreshCw,
+  Edit,
+  Trash2,
+  Shield,
+  UserCheck,
+  Mail,
+  AlertTriangle,
+  CheckCircle,
+  Copy,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Power,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  X,
+  Briefcase,
 } from 'lucide-react';
+import toast from 'react-hot-toast';
 import Card, { CardHeader, CardTitle, CardContent } from '../components/common/ui/Card';
-import MetricCard from '../components/common/charts/MetricCard';
 import Button from '../components/common/ui/Button';
 import Input from '../components/common/forms/Input';
 import Badge from '../components/common/ui/Badge';
 import Alert from '../components/common/ui/Alert';
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../components/common/ui/Table';
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from '../components/common/ui/Table';
 import { LoadingSpinner } from '../components/common/ui/Spinner';
 import { Modal, ModalFooter } from '../components/common/ui/Modal';
 import Select from '../components/common/forms/Select';
 import { userAPI } from '../services/api/userAPI';
-import { formatDate } from '@/utils/dateUtils';
+import { useAuth } from '../context/MongoAuthContext';
+
+const ROLE_META = {
+  admin: { label: 'Admin', variant: 'destructive', avatarBg: 'bg-rose-500/15 text-rose-400 border-rose-500/30' },
+  manager: { label: 'Manager', variant: 'info', avatarBg: 'bg-blue-500/15 text-blue-400 border-blue-500/30' },
+  salesman: { label: 'Salesman', variant: 'success', avatarBg: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' },
+  field_agent: { label: 'Field Agent', variant: 'warning', avatarBg: 'bg-amber-500/15 text-amber-400 border-amber-500/30' },
+  seller: { label: 'Seller', variant: 'accent', avatarBg: 'bg-purple-500/15 text-purple-400 border-purple-500/30' },
+  customer: { label: 'Customer', variant: 'secondary', avatarBg: 'bg-slate-500/15 text-slate-300 border-slate-500/30' },
+};
+
+const ROLE_OPTIONS = [
+  { value: 'salesman', label: 'Salesman (Field Sales & 500m Check-In)' },
+  { value: 'field_agent', label: 'Field Agent (Delivery & Storefront Proof)' },
+  { value: 'manager', label: 'Manager (Operations & Reviews)' },
+  { value: 'admin', label: 'Admin (Full System Access)' },
+  { value: 'seller', label: 'Seller (Shipping Partner)' },
+  { value: 'customer', label: 'Customer (Portal User)' },
+];
+
+function formatCompactDate(dateValue) {
+  if (!dateValue) return '—';
+  const d = new Date(dateValue);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+function getInitials(name = '') {
+  const parts = String(name).trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'U';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
+
+function generateTempPassword() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+  let pwd = 'Setu@';
+  for (let i = 0; i < 6; i++) {
+    pwd += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return pwd;
+}
 
 export const Users = () => {
+  const { user: currentUser } = useAuth();
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [togglingId, setTogglingId] = useState(null);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
+
   const [users, setUsers] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(15);
+
   const [showAddModal, setShowAddModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [selectedUser, setSelectedUser] = useState(null);
-  const [metrics, setMetrics] = useState({
-    totalUsers: 0,
-    activeUsers: 0,
-    adminUsers: 0,
-    managerUsers: 0,
-  });
+  const [showPassword, setShowPassword] = useState(false);
 
-  // Form state
   const [userForm, setUserForm] = useState({
     username: '',
     email: '',
     password: '',
-    role: 'manager',
+    role: 'salesman',
+    isActive: true,
   });
 
-  // Fetch users
-  const fetchUsers = useCallback(async () => {
+  const fetchUsers = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setError(null);
 
-      // Backend responds { success, data: { users, pagination } }
       const response = await userAPI.getUsers({ limit: 500 });
       const payload = response.data?.data || {};
       const usersData = Array.isArray(payload.users)
         ? payload.users
-        : (Array.isArray(response.data) ? response.data : []);
+        : Array.isArray(response.data)
+        ? response.data
+        : [];
 
-      setUsers(usersData.map(user => ({
-        id: user._id || user.user_id || user.id || user.username,
-        username: user.name || user.username || user.email?.split('@')[0] || 'Unknown',
-        email: user.email || '',
-        role: user.role || 'customer',
-        status: user.isActive !== false ? 'active' : 'inactive',
-        lastLogin: user.lastLogin ? new Date(user.lastLogin) : null,
-        createdAt: user.createdAt ? new Date(user.createdAt) : null,
-      })));
-
-      // Calculate metrics
-      const totalUsers = payload.pagination?.total ?? usersData.length;
-      const activeUsers = usersData.filter(u => u.isActive !== false).length;
-      const adminUsers = usersData.filter(u => (u.role || 'customer') === 'admin').length;
-      const managerUsers = usersData.filter(u => (u.role || 'customer') === 'manager').length;
-
-      setMetrics({
-        totalUsers,
-        activeUsers,
-        adminUsers,
-        managerUsers,
-      });
-
+      setUsers(
+        usersData.map((u) => ({
+          id: u._id || u.user_id || u.id,
+          username: u.name || u.username || u.email?.split('@')[0] || 'Unknown',
+          email: u.email || '',
+          role: u.role || 'customer',
+          status: u.isActive !== false ? 'active' : 'inactive',
+          isActive: u.isActive !== false,
+          lastLogin: u.lastLogin ? new Date(u.lastLogin) : null,
+          createdAt: u.createdAt ? new Date(u.createdAt) : null,
+        }))
+      );
     } catch (err) {
-      console.error('Error fetching users:', err);
-      setError(err.response?.data?.message || err.response?.data?.detail || err.message || 'Failed to load users');
+      setError(
+        err.response?.data?.message ||
+          err.response?.data?.detail ||
+          err.message ||
+          'Failed to load users'
+      );
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     fetchUsers();
-    
-    // Auto-refresh every 30 seconds
-    const interval = setInterval(() => {
-      fetchUsers();
-    }, 30000);
-
+    const interval = setInterval(() => fetchUsers(true), 30000);
     return () => clearInterval(interval);
   }, [fetchUsers]);
 
-  const handleCreateUser = async () => {
-    // Validate before calling the API (the backend would reject these anyway,
-    // but a clear message beats a generic "Validation failed").
+  // Reset to page 1 when filters change
+  useEffect(() => {
+    setPage(1);
+  }, [searchQuery, roleFilter, statusFilter, pageSize]);
+
+  const metrics = useMemo(() => {
+    const total = users.length;
+    const active = users.filter((u) => u.isActive).length;
+    const admins = users.filter((u) => u.role === 'admin').length;
+    const managers = users.filter((u) => u.role === 'manager').length;
+    const salesmen = users.filter((u) => u.role === 'salesman').length;
+    const fieldAgents = users.filter((u) => u.role === 'field_agent').length;
+    const sellers = users.filter((u) => u.role === 'seller').length;
+    const customers = users.filter((u) => u.role === 'customer').length;
+    return { total, active, admins, managers, salesmen, fieldAgents, sellers, customers };
+  }, [users]);
+
+  const filteredUsers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return users.filter((u) => {
+      const matchesSearch =
+        !q ||
+        u.username.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        u.role.toLowerCase().includes(q);
+      const matchesRole = roleFilter === 'all' || u.role === roleFilter;
+      const matchesStatus = statusFilter === 'all' || u.status === statusFilter;
+      return matchesSearch && matchesRole && matchesStatus;
+    });
+  }, [users, searchQuery, roleFilter, statusFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredUsers.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const paginatedUsers = useMemo(() => {
+    const start = (currentPage - 1) * pageSize;
+    return filteredUsers.slice(start, start + pageSize);
+  }, [filteredUsers, currentPage, pageSize]);
+
+  const openAddModal = (defaultRole = 'manager') => {
+    setError(null);
+    setShowPassword(false);
+    setUserForm({
+      username: '',
+      email: '',
+      password: '',
+      role: defaultRole,
+      isActive: true,
+    });
+    setShowAddModal(true);
+  };
+
+  const handleCreateUser = async (e) => {
+    if (e) e.preventDefault();
     if (!userForm.username.trim()) {
-      setError('Username is required');
+      setError('Full name is required.');
       return;
     }
     if (!userForm.email.trim()) {
-      setError('Email is required');
+      setError('Email address is required.');
       return;
     }
     if (userForm.password.length < 6) {
-      setError('Password must be at least 6 characters');
+      setError('Password must be at least 6 characters.');
       return;
     }
+
     try {
-      setLoading(true);
+      setSaving(true);
       setError(null);
-      // Roles are the backend's own (admin / manager / customer / seller)
-      const userData = {
+      const payload = {
         name: userForm.username.trim(),
         email: userForm.email.trim(),
         password: userForm.password,
-        role: userForm.role
+        role: userForm.role,
       };
-      await userAPI.createUser(userData);
-      setSuccess(`User "${userData.name}" created successfully — they can sign in now`);
+      await userAPI.createUser(payload);
+
+      const roleLabel = ROLE_META[payload.role]?.label || payload.role;
+      setSuccess(`${roleLabel} "${payload.name}" (${payload.email}) created successfully.`);
+      toast.success(`${roleLabel} account created!`);
       setShowAddModal(false);
-      setUserForm({ username: '', email: '', password: '', role: 'manager' });
-      setTimeout(() => {
-        fetchUsers();
-        setSuccess(null);
-      }, 1000);
+      await fetchUsers(true);
     } catch (err) {
-      setError(err.response?.data?.message || err.response?.data?.errors?.[0]?.message || err.message || 'Failed to create user');
+      const msg =
+        err.response?.data?.message ||
+        err.response?.data?.errors?.[0]?.message ||
+        err.message ||
+        'Failed to create user';
+      setError(msg);
+      toast.error(msg);
     } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleUpdateUser = async () => {
-    if (!selectedUser) return;
-    try {
-      setLoading(true);
-      setError(null);
-      const userData = {
-        ...(userForm.username && { name: userForm.username }),
-        ...(userForm.email && { email: userForm.email }),
-        ...(userForm.password && { password: userForm.password }),
-        ...(userForm.role && { role: userForm.role })
-      };
-      await userAPI.updateUser(selectedUser.id, userData);
-      setSuccess('User updated successfully');
-      setShowEditModal(false);
-      setSelectedUser(null);
-      setUserForm({ username: '', email: '', password: '', role: 'operator' });
-      setTimeout(() => {
-        fetchUsers();
-        setSuccess(null);
-      }, 1000);
-    } catch (err) {
-      setError(err.response?.data?.message || err.response?.data?.errors?.[0]?.message || err.message || 'Failed to update user');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDeleteUser = async (userId) => {
-    if (!confirm('Are you sure you want to delete this user?')) return;
-    try {
-      setLoading(true);
-      setError(null);
-      await userAPI.deleteUser(userId);
-      setSuccess('User deleted successfully');
-      setTimeout(() => {
-        fetchUsers();
-        setSuccess(null);
-      }, 1000);
-    } catch (err) {
-      setError(err.response?.data?.message || err.response?.data?.detail || err.message || 'Failed to delete user');
-    } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
 
   const handleEditUser = (user) => {
+    setError(null);
+    setShowPassword(false);
     setSelectedUser(user);
     setUserForm({
       username: user.username,
       email: user.email,
       password: '',
-      // Normalise to a role the select actually offers (older rows may hold
-      // legacy values like 'operator'/'user')
       role: { operator: 'manager', user: 'customer' }[user.role] || user.role,
+      isActive: user.isActive,
     });
     setShowEditModal(true);
   };
 
-  const getRoleVariant = (role) => {
-    const variants = {
-      admin: 'destructive',
-      manager: 'primary',
-      customer: 'secondary',
-      seller: 'success',
-    };
-    return variants[role] || 'default';
+  const handleUpdateUser = async (e) => {
+    if (e) e.preventDefault();
+    if (!selectedUser) return;
+    if (userForm.password && userForm.password.length < 6) {
+      setError('New password must be at least 6 characters.');
+      return;
+    }
+    try {
+      setSaving(true);
+      setError(null);
+      const payload = {
+        ...(userForm.username.trim() && { name: userForm.username.trim() }),
+        ...(userForm.email.trim() && { email: userForm.email.trim() }),
+        ...(userForm.password && { password: userForm.password }),
+        ...(userForm.role && { role: userForm.role }),
+        isActive: userForm.isActive,
+      };
+      await userAPI.updateUser(selectedUser.id, payload);
+      toast.success('User updated successfully');
+      setSuccess(`Updated "${payload.name || selectedUser.username}" successfully.`);
+      setShowEditModal(false);
+      setSelectedUser(null);
+      await fetchUsers(true);
+    } catch (err) {
+      const msg =
+        err.response?.data?.message ||
+        err.response?.data?.errors?.[0]?.message ||
+        err.message ||
+        'Failed to update user';
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const filteredUsers = users.filter(user => {
-    const matchesSearch = !searchQuery || 
-      user.username.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      user.email.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesRole = roleFilter === 'all' || user.role === roleFilter;
-    return matchesSearch && matchesRole;
-  });
+  const handleToggleActive = async (targetUser) => {
+    if (String(targetUser.id) === String(currentUser?._id || currentUser?.id)) {
+      toast.error('You cannot deactivate your own admin account.');
+      return;
+    }
+    try {
+      setTogglingId(targetUser.id);
+      await userAPI.updateUser(targetUser.id, { isActive: !targetUser.isActive });
+      toast.success(
+        `${targetUser.username} is now ${!targetUser.isActive ? 'active' : 'inactive'}`
+      );
+      await fetchUsers(true);
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to update status');
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
+  const handleDeleteUser = async (targetUser) => {
+    if (String(targetUser.id) === String(currentUser?._id || currentUser?.id)) {
+      toast.error('You cannot delete your own logged-in account.');
+      return;
+    }
+    if (!window.confirm(`Delete user "${targetUser.username}" (${targetUser.email})?`)) {
+      return;
+    }
+    try {
+      setSaving(true);
+      await userAPI.deleteUser(targetUser.id);
+      toast.success('User deleted');
+      setSuccess(`Deleted user "${targetUser.username}".`);
+      await fetchUsers(true);
+    } catch (err) {
+      const msg = err.response?.data?.message || err.message || 'Failed to delete user';
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const copyText = async (text, label = 'Copied') => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success(`${label}: ${text}`);
+    } catch {
+      toast.error('Clipboard permission denied');
+    }
+  };
+
+  const roleTabs = [
+    { id: 'all', label: 'All', count: metrics.total },
+    { id: 'salesman', label: 'Salesman', count: metrics.salesmen },
+    { id: 'field_agent', label: 'Field Agent', count: metrics.fieldAgents },
+    { id: 'admin', label: 'Admin', count: metrics.admins },
+    { id: 'manager', label: 'Manager', count: metrics.managers },
+    { id: 'seller', label: 'Seller', count: metrics.sellers },
+    { id: 'customer', label: 'Customer', count: metrics.customers },
+  ];
+
+  const hasActiveFilters = searchQuery || roleFilter !== 'all' || statusFilter !== 'all';
 
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Page Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-heading font-bold tracking-tight">User Management</h1>
-          <p className="text-muted-foreground mt-1">
-            Manage system users, roles, and permissions
+          <h1 className="text-2xl sm:text-3xl font-heading font-bold tracking-tight">
+            User Management
+          </h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Manage system users, roles, and portal access
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={fetchUsers}>
-            <RefreshCw className="h-4 w-4 mr-2" />
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button variant="outline" size="sm" onClick={() => fetchUsers()} disabled={loading}>
+            <RefreshCw className={`h-4 w-4 mr-1.5 ${loading ? 'animate-spin' : ''}`} />
             Refresh
           </Button>
-          <Button onClick={() => {
-            setUserForm({ username: '', email: '', password: '', role: 'manager' });
-            setShowAddModal(true);
-          }}>
-            <Plus className="h-4 w-4 mr-2" />
+          <Button size="sm" onClick={() => openAddModal('manager')}>
+            <Plus className="h-4 w-4 mr-1.5" />
             Add User
           </Button>
         </div>
       </div>
 
-      {/* Alerts */}
+      {/* Inline Feedback Banners */}
       {error && (
         <Alert variant="destructive" onClose={() => setError(null)}>
           <AlertTriangle className="h-4 w-4 mr-2" />
@@ -251,140 +405,395 @@ export const Users = () => {
         </Alert>
       )}
 
-      {/* Metrics */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <MetricCard
-          title="Total Users"
-          value={metrics.totalUsers.toLocaleString()}
-          icon={UsersRound}
-          variant="primary"
-        />
-        <MetricCard
-          title="Active Users"
-          value={metrics.activeUsers.toLocaleString()}
-          icon={UserCheck}
-          variant="success"
-        />
-        <MetricCard
-          title="Admin Users"
-          value={metrics.adminUsers.toLocaleString()}
-          icon={Shield}
-          variant="destructive"
-        />
-        <MetricCard
-          title="Manager Users"
-          value={metrics.managerUsers.toLocaleString()}
-          icon={UsersRound}
-          variant="secondary"
-        />
+      {/* KPI Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <Card className="border-border/80">
+          <CardContent className="p-5 flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                Total Accounts
+              </p>
+              <p className="text-3xl font-bold font-heading mt-1.5">{metrics.total}</p>
+              <p className="text-xs text-muted-foreground mt-1">
+                {metrics.customers} customers • {metrics.sellers} sellers
+              </p>
+            </div>
+            <div className="w-11 h-11 rounded-xl bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-500 flex-shrink-0">
+              <UsersRound className="w-5 h-5" />
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="border-border/80">
+          <CardContent className="p-5 flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                Active Users
+              </p>
+              <p className="text-3xl font-bold font-heading mt-1.5 text-emerald-500">
+                {metrics.active}
+              </p>
+              <p className="text-xs text-muted-foreground mt-1">
+                {metrics.total > 0
+                  ? `${Math.round((metrics.active / metrics.total) * 100)}% enabled`
+                  : '0% enabled'}
+              </p>
+            </div>
+            <div className="w-11 h-11 rounded-xl bg-emerald-500/15 border border-emerald-500/25 flex items-center justify-center text-emerald-500 flex-shrink-0">
+              <UserCheck className="w-5 h-5" />
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="border-border/80">
+          <CardContent className="p-5 flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                Sales & Field Team
+              </p>
+              <p className="text-3xl font-bold font-heading mt-1.5">
+                {metrics.salesmen + metrics.fieldAgents}
+              </p>
+              <p className="text-xs text-muted-foreground mt-1">
+                {metrics.salesmen} salesmen • {metrics.fieldAgents} field agents
+              </p>
+            </div>
+            <div className="w-11 h-11 rounded-xl bg-amber-500/15 border border-amber-500/25 flex items-center justify-center text-amber-500 flex-shrink-0">
+              <Briefcase className="w-5 h-5" />
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="border-border/80">
+          <CardContent className="p-5 flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                Admins & Managers
+              </p>
+              <p className="text-3xl font-bold font-heading mt-1.5">
+                {metrics.admins + metrics.managers}
+              </p>
+              <p className="text-xs text-muted-foreground mt-1">
+                {metrics.admins} admins • {metrics.managers} managers
+              </p>
+            </div>
+            <div className="w-11 h-11 rounded-xl bg-rose-500/15 border border-rose-500/25 flex items-center justify-center text-rose-500 flex-shrink-0">
+              <Shield className="w-5 h-5" />
+            </div>
+          </CardContent>
+        </Card>
       </div>
 
-      {/* Filters */}
-      <Card>
-        <CardContent className="pt-6">
-          <div className="flex items-center gap-4">
-            <Input
-              placeholder="Search users..."
-              icon={Search}
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="flex-1"
-            />
-            <select
-              value={roleFilter}
-              onChange={(e) => setRoleFilter(e.target.value)}
-              className="px-4 py-2 rounded-lg border border-border bg-background"
-            >
-              <option value="all">All Roles</option>
-              <option value="admin">Admin</option>
-              <option value="manager">Manager</option>
-              <option value="seller">Seller</option>
-              <option value="customer">Customer</option>
-            </select>
-            <Button variant="outline">
-              <Filter className="h-4 w-4 mr-2" />
-              More Filters
-            </Button>
+      {/* Role Tabs + Search & Status Filter Bar */}
+      <Card className="border-border/80">
+        <CardContent className="p-4 sm:p-5 space-y-4">
+          {/* Role Quick Tabs */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+            {roleTabs.map((tab) => {
+              const active = roleFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setRoleFilter(tab.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
+                    active
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] leading-none font-bold ${
+                      active
+                        ? 'bg-white/25 text-white'
+                        : 'bg-background/80 text-muted-foreground'
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Search & Status Dropdown Row */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+            <div className="relative flex-1">
+              <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Search by name, email, or role..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full h-10 pl-9 pr-8 rounded-lg border border-input bg-background text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring transition"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="relative sm:w-44">
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="w-full h-10 appearance-none pl-3.5 pr-9 rounded-lg border border-input bg-background text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring cursor-pointer"
+              >
+                <option value="all">All Statuses</option>
+                <option value="active">Active Only</option>
+                <option value="inactive">Inactive Only</option>
+              </select>
+              <ChevronDown className="h-4 w-4 text-muted-foreground absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+
+            {hasActiveFilters && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setSearchQuery('');
+                  setRoleFilter('all');
+                  setStatusFilter('all');
+                }}
+                className="h-10 text-xs"
+              >
+                <X className="h-3.5 w-3.5 mr-1" />
+                Clear
+              </Button>
+            )}
           </div>
         </CardContent>
       </Card>
 
-      {/* Users Table */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Users ({filteredUsers.length})</CardTitle>
+      {/* Users Table Card */}
+      <Card className="border-border/80 overflow-hidden">
+        <CardHeader className="px-5 py-4 border-b border-border/70 flex flex-row flex-wrap items-center justify-between gap-2">
+          <div>
+            <CardTitle className="text-base font-heading font-bold">
+              Users Directory ({filteredUsers.length})
+            </CardTitle>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Showing {paginatedUsers.length} of {filteredUsers.length} matching accounts
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span>Rows:</span>
+            <div className="relative">
+              <select
+                value={pageSize}
+                onChange={(e) => setPageSize(Number(e.target.value))}
+                className="h-8 appearance-none pl-2.5 pr-7 rounded-md border border-input bg-background text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring cursor-pointer"
+              >
+                <option value={10}>10</option>
+                <option value={15}>15</option>
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+              </select>
+              <ChevronDown className="h-3.5 w-3.5 text-muted-foreground absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+          </div>
         </CardHeader>
-        <CardContent>
+
+        <CardContent className="p-0">
           {loading ? (
-            <LoadingSpinner text="Loading users..." />
+            <div className="py-12">
+              <LoadingSpinner text="Loading users..." />
+            </div>
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Username</TableHead>
-                  <TableHead>Email</TableHead>
-                  <TableHead>Role</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Last Login</TableHead>
-                  <TableHead>Created</TableHead>
-                  <TableHead>Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredUsers.map((user) => (
-                  <TableRow key={user.id}>
-                    <TableCell className="font-medium">{user.username}</TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        <Mail className="h-4 w-4 text-muted-foreground" />
-                        {user.email}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={getRoleVariant(user.role)}>
-                        {user.role}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={user.status === 'active' ? 'success' : 'warning'}>
-                        {user.status}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-muted-foreground">
-                      {user.lastLogin ? formatDate(user.lastLogin) : 'Never'}
-                    </TableCell>
-                    <TableCell className="text-muted-foreground">
-                      {user.createdAt ? formatDate(user.createdAt) : '—'}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-2">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleEditUser(user)}
-                        >
-                          <Edit className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleDeleteUser(user.id)}
-                        >
-                          <Trash2 className="h-4 w-4 text-destructive" />
-                        </Button>
-                      </div>
-                    </TableCell>
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/30">
+                    <TableHead className="pl-5">User</TableHead>
+                    <TableHead>Email</TableHead>
+                    <TableHead>Role</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="whitespace-nowrap">Last Login</TableHead>
+                    <TableHead className="whitespace-nowrap">Created</TableHead>
+                    <TableHead className="text-right pr-5">Actions</TableHead>
                   </TableRow>
-                ))}
-                {filteredUsers.length === 0 && (
-                  <TableRow>
-                    <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
-                      No users found
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
+                </TableHeader>
+                <TableBody>
+                  {paginatedUsers.map((u) => {
+                    const meta = ROLE_META[u.role] || {
+                      label: u.role,
+                      variant: 'secondary',
+                      avatarBg: 'bg-slate-500/15 text-slate-400 border-slate-500/30',
+                    };
+                    const isSelf =
+                      String(u.id) === String(currentUser?._id || currentUser?.id);
+
+                    return (
+                      <TableRow key={u.id} className="hover:bg-muted/20 transition-colors">
+                        <TableCell className="pl-5">
+                          <div className="flex items-center gap-3 min-w-[180px]">
+                            <div
+                              className={`w-9 h-9 rounded-full border flex items-center justify-center text-xs font-bold flex-shrink-0 ${meta.avatarBg}`}
+                            >
+                              {getInitials(u.username)}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <p className="font-semibold text-sm text-foreground truncate max-w-[190px]">
+                                  {u.username}
+                                </p>
+                                {isSelf && (
+                                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-primary/15 text-primary font-semibold">
+                                    You
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        </TableCell>
+
+                        <TableCell>
+                          <div className="flex items-center gap-1.5 min-w-[200px]">
+                            <Mail className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />
+                            <span className="text-xs font-mono text-muted-foreground truncate max-w-[230px]">
+                              {u.email}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => copyText(u.email, 'Email copied')}
+                              className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition"
+                              title="Copy email"
+                            >
+                              <Copy className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </TableCell>
+
+                        <TableCell className="whitespace-nowrap">
+                          <Badge variant={meta.variant}>{meta.label}</Badge>
+                        </TableCell>
+
+                        <TableCell className="whitespace-nowrap">
+                          <button
+                            type="button"
+                            disabled={togglingId === u.id || isSelf}
+                            onClick={() => handleToggleActive(u)}
+                            title={
+                              isSelf
+                                ? 'Current active session'
+                                : 'Click to toggle active status'
+                            }
+                            className="disabled:opacity-70"
+                          >
+                            <Badge variant={u.isActive ? 'success' : 'muted'}>
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full mr-1.5 ${
+                                  u.isActive ? 'bg-emerald-500' : 'bg-slate-400'
+                                }`}
+                              />
+                              {togglingId === u.id
+                                ? 'Updating...'
+                                : u.isActive
+                                ? 'Active'
+                                : 'Inactive'}
+                            </Badge>
+                          </button>
+                        </TableCell>
+
+                        <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
+                          {u.lastLogin ? formatCompactDate(u.lastLogin) : 'Never'}
+                        </TableCell>
+
+                        <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
+                          {formatCompactDate(u.createdAt)}
+                        </TableCell>
+
+                        <TableCell className="pr-5">
+                          <div className="flex items-center justify-end gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => handleEditUser(u)}
+                              title="Edit user"
+                              className="h-8 w-8 p-0"
+                            >
+                              <Edit className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={isSelf || togglingId === u.id}
+                              onClick={() => handleToggleActive(u)}
+                              title={u.isActive ? 'Deactivate user' : 'Activate user'}
+                              className="h-8 w-8 p-0"
+                            >
+                              <Power
+                                className={`h-4 w-4 ${
+                                  u.isActive ? 'text-amber-500' : 'text-emerald-500'
+                                }`}
+                              />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={isSelf}
+                              onClick={() => handleDeleteUser(u)}
+                              title="Delete user"
+                              className="h-8 w-8 p-0 hover:bg-rose-500/10"
+                            >
+                              <Trash2 className="h-4 w-4 text-rose-500" />
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+
+                  {paginatedUsers.length === 0 && (
+                    <TableRow>
+                      <TableCell
+                        colSpan={7}
+                        className="text-center py-12 text-muted-foreground text-sm"
+                      >
+                        No users match your search or filters.
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+
+          {/* Pagination Footer */}
+          {!loading && filteredUsers.length > 0 && (
+            <div className="px-5 py-3.5 border-t border-border/70 flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
+              <span>
+                Page <strong>{currentPage}</strong> of <strong>{totalPages}</strong> (
+                {filteredUsers.length} total users)
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={currentPage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="h-8 px-2.5"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={currentPage >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="h-8 px-2.5"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            </div>
           )}
         </CardContent>
       </Card>
@@ -392,97 +801,171 @@ export const Users = () => {
       {/* Add User Modal */}
       <Modal
         isOpen={showAddModal}
-        title="Add New User"
+        title="Create User Account"
+        description="Assign login credentials and portal role"
         onClose={() => setShowAddModal(false)}
       >
-        <div className="space-y-4">
+        <form onSubmit={handleCreateUser} className="space-y-4">
           <Input
-            label="Username"
+            label="Full Name"
             value={userForm.username}
             onChange={(e) => setUserForm({ ...userForm, username: e.target.value })}
-            placeholder="Enter username"
+            placeholder="e.g. Rahul Patil"
+            required
           />
           <Input
-            label="Email"
+            label="Email Address"
             type="email"
             value={userForm.email}
             onChange={(e) => setUserForm({ ...userForm, email: e.target.value })}
-            placeholder="Enter email"
+            placeholder="e.g. rahul.sales@company.com"
+            required
           />
-          <Input
-            label="Password"
-            type="password"
-            value={userForm.password}
-            onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
-            placeholder="Enter password"
-          />
+
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <label className="text-sm font-medium">Password</label>
+              <button
+                type="button"
+                onClick={() => {
+                  const generated = generateTempPassword();
+                  setUserForm({ ...userForm, password: generated });
+                  setShowPassword(true);
+                }}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+              >
+                <KeyRound className="h-3 w-3" />
+                Generate Password
+              </button>
+            </div>
+            <div className="relative">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                value={userForm.password}
+                onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
+                placeholder="Minimum 6 characters"
+                required
+                className="flex h-10 w-full rounded-lg border border-input bg-background px-3 pr-10 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((s) => !s)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+          </div>
+
           <Select
             label="Role"
             value={userForm.role}
             onChange={(e) => setUserForm({ ...userForm, role: e.target.value })}
-            options={[
-              { value: 'admin', label: 'Admin' },
-              { value: 'manager', label: 'Manager' },
-              { value: 'customer', label: 'Customer' },
-              { value: 'seller', label: 'Seller (delivery partner)' },
-            ]}
+            options={ROLE_OPTIONS}
           />
-        </div>
-        <ModalFooter>
-          <Button variant="outline" onClick={() => setShowAddModal(false)}>Cancel</Button>
-          <Button onClick={handleCreateUser}>Create User</Button>
-        </ModalFooter>
+
+          <ModalFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setShowAddModal(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={saving}>
+              {saving ? 'Creating...' : 'Create User'}
+            </Button>
+          </ModalFooter>
+        </form>
       </Modal>
 
       {/* Edit User Modal */}
       <Modal
         isOpen={showEditModal}
-        title="Edit User"
+        title="Edit User Account"
+        description={selectedUser ? `Updating ${selectedUser.email}` : ''}
         onClose={() => {
           setShowEditModal(false);
           setSelectedUser(null);
         }}
       >
-        <div className="space-y-4">
+        <form onSubmit={handleUpdateUser} className="space-y-4">
           <Input
-            label="Username"
+            label="Full Name"
             value={userForm.username}
             onChange={(e) => setUserForm({ ...userForm, username: e.target.value })}
-            placeholder="Enter username"
+            placeholder="Enter full name"
+            required
           />
           <Input
-            label="Email"
+            label="Email Address"
             type="email"
             value={userForm.email}
             onChange={(e) => setUserForm({ ...userForm, email: e.target.value })}
             placeholder="Enter email"
+            required
           />
-          <Input
-            label="Password (leave blank to keep current)"
-            type="password"
-            value={userForm.password}
-            onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
-            placeholder="Enter new password (optional)"
-          />
+
+          <div>
+            <label className="block text-sm font-medium mb-2">
+              Reset Password (leave blank to keep current)
+            </label>
+            <div className="relative">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                value={userForm.password}
+                onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
+                placeholder="Enter new password (optional)"
+                className="flex h-10 w-full rounded-lg border border-input bg-background px-3 pr-10 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((s) => !s)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+          </div>
+
           <Select
             label="Role"
             value={userForm.role}
             onChange={(e) => setUserForm({ ...userForm, role: e.target.value })}
-            options={[
-              { value: 'admin', label: 'Admin' },
-              { value: 'manager', label: 'Manager' },
-              { value: 'customer', label: 'Customer' },
-              { value: 'seller', label: 'Seller (delivery partner)' },
-            ]}
+            options={ROLE_OPTIONS}
           />
-        </div>
-        <ModalFooter>
-          <Button variant="outline" onClick={() => {
-            setShowEditModal(false);
-            setSelectedUser(null);
-          }}>Cancel</Button>
-          <Button onClick={handleUpdateUser}>Update User</Button>
-        </ModalFooter>
+
+          <label className="flex items-center justify-between p-3 rounded-lg border border-border bg-muted/20 cursor-pointer">
+            <div>
+              <p className="text-sm font-medium">Account Active</p>
+              <p className="text-xs text-muted-foreground">
+                Inactive users cannot sign in to any portal
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={userForm.isActive}
+              onChange={(e) => setUserForm({ ...userForm, isActive: e.target.checked })}
+              className="h-4 w-4 accent-emerald-500"
+            />
+          </label>
+
+          <ModalFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setShowEditModal(false);
+                setSelectedUser(null);
+              }}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={saving}>
+              {saving ? 'Saving...' : 'Save Changes'}
+            </Button>
+          </ModalFooter>
+        </form>
       </Modal>
     </div>
   );

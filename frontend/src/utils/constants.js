@@ -43,6 +43,8 @@ export const ROUTES = {
   SHIPPING_PORTAL: '/shipping-portal', // legacy URL — redirects to SELLER_PORTAL
   FIELD_REVIEWS: '/field-reviews',
   FIELD_AGENT: '/field-agent',
+  SALESMAN: '/salesman',
+  SALESMAN_TRACKING: '/salesman-tracking',
 };
 
 export const STATUS_COLORS = {

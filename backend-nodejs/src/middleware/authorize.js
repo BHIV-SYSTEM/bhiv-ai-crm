@@ -72,7 +72,9 @@ export const denyPortalRoles = (req, res, next) => {
   }
   if (
     req.user.role === USER_ROLES.CUSTOMER ||
-    req.user.role === USER_ROLES.SELLER
+    req.user.role === USER_ROLES.SELLER ||
+    req.user.role === USER_ROLES.SALESMAN ||
+    req.user.role === USER_ROLES.FIELD_AGENT
   ) {
     return res.status(HTTP_STATUS.FORBIDDEN).json({
       success: false,

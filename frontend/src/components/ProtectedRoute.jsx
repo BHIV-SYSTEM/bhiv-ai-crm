@@ -27,6 +27,7 @@ const ProtectedRoute = ({ children }) => {
   const isCustomerPortal = path.startsWith('/customer-portal');
   const isSellerPortal = path.startsWith('/seller-portal');
   const isFieldAgentPortal = path.startsWith('/field-agent');
+  const isSalesmanPortal = path.startsWith('/salesman');
 
   // Customers are RESTRICTED to the customer portal only
   if (role === 'customer' && !isCustomerPortal) {
@@ -41,6 +42,11 @@ const ProtectedRoute = ({ children }) => {
   // Field agents are RESTRICTED to Field Agent portal only (zero financial data access)
   if (role === 'field_agent' && !isFieldAgentPortal) {
     return <Navigate to="/field-agent" replace />;
+  }
+
+  // Salesmen are RESTRICTED to the Salesman Portal only (unless they are staff)
+  if (role === 'salesman' && !isSalesmanPortal) {
+    return <Navigate to="/salesman" replace />;
   }
 
   return children;

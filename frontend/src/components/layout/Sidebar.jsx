@@ -16,6 +16,7 @@ import financialAPI from '@/services/api/financialAPI';
 export const Sidebar = ({ isOpen, onToggle, isCollapsed, onCollapseToggle }) => {
   const { logout, isCustomer, isSeller, user } = useAuth();
   const isFieldAgent = user?.role === 'field_agent';
+  const isSalesman = user?.role === 'salesman';
   const navigate = useNavigate();
   const location = useLocation();
   const isCustomerRoute = location.pathname.startsWith('/customer-portal');
@@ -76,6 +77,10 @@ export const Sidebar = ({ isOpen, onToggle, isCollapsed, onCollapseToggle }) => 
     ? [
       { name: 'Field Agent Portal', icon: MapPinned, path: ROUTES.FIELD_AGENT },
     ]
+    : isSalesman
+    ? [
+      { name: 'Salesman Portal', icon: MapPinned, path: ROUTES.SALESMAN },
+    ]
     : [
       ...(isCustomerRoute
         ? [{ name: 'Customer Portal', items: customerNavItems }]
@@ -84,6 +89,7 @@ export const Sidebar = ({ isOpen, onToggle, isCollapsed, onCollapseToggle }) => 
       {
         name: 'CRM & Logistics',
         items: [
+          { name: 'Salesman Tracking', icon: MapPinned, path: ROUTES.SALESMAN_TRACKING },
           { name: 'Proof Approvals', icon: ShieldCheck, path: ROUTES.FIELD_REVIEWS },
           { name: 'Bright Connection Demo', icon: Zap, path: ROUTES.BRIGHT_CONNECTION },
           { name: 'CRM Management', icon: Users, path: ROUTES.CRM },
@@ -119,6 +125,7 @@ export const Sidebar = ({ isOpen, onToggle, isCollapsed, onCollapseToggle }) => 
       {
         name: 'System',
         items: [
+          { name: 'User Management', icon: UsersRound, path: ROUTES.USERS },
           { name: 'Notifications', icon: Bell, path: ROUTES.NOTIFICATIONS },
           { name: 'Settings', icon: Settings, path: ROUTES.SETTINGS },
         ]

@@ -136,7 +136,7 @@ router.get('/:id', isAdmin, async (req, res) => {
 // @access  Private/Admin
 router.put('/:id', isAdmin, async (req, res) => {
   try {
-    const { name, email, role, shopDetails, isActive } = req.body;
+    const { name, email, role, shopDetails, isActive, password } = req.body;
 
     const user = await User.findById(req.params.id);
 
@@ -145,6 +145,16 @@ router.put('/:id', isAdmin, async (req, res) => {
         success: false,
         message: 'User not found'
       });
+    }
+
+    if (password !== undefined && password !== '') {
+      if (String(password).length < 6) {
+        return res.status(HTTP_STATUS.BAD_REQUEST).json({
+          success: false,
+          message: 'Password must be at least 6 characters'
+        });
+      }
+      user.password = String(password);
     }
 
     // Update fields

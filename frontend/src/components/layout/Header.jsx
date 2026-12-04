@@ -16,6 +16,7 @@ const STAFF_SEARCH_ITEMS = [
   { label: 'Logistics & Inventory', category: 'CRM & Logistics', path: ROUTES.LOGISTICS },
   { label: 'Product Catalog', category: 'CRM & Logistics', path: ROUTES.PRODUCTS },
   { label: 'Supplier Management', category: 'CRM & Logistics', path: ROUTES.SUPPLIERS },
+  { label: 'Salesman Tracking', category: 'Field Ops', path: ROUTES.SALESMAN_TRACKING },
   { label: 'Proof Approvals', category: 'Field Ops', path: ROUTES.FIELD_REVIEWS },
   { label: 'Bright Connection Demo', category: 'Field Ops', path: ROUTES.BRIGHT_CONNECTION },
   { label: 'Sellers & Dispatch', category: 'Fulfillment', path: ROUTES.SELLER_PORTAL },
@@ -25,6 +26,7 @@ const STAFF_SEARCH_ITEMS = [
   { label: 'AI Decisions', category: 'AI & Automation', path: ROUTES.DECISIONS },
   { label: 'AI Agents', category: 'AI & Automation', path: ROUTES.AGENTS },
   { label: 'Analytics & Reports', category: 'Reports', path: ROUTES.REPORTS },
+  { label: 'User Management', category: 'System', path: ROUTES.USERS },
   { label: 'Notifications', category: 'System', path: ROUTES.NOTIFICATIONS },
   { label: 'Settings', category: 'System', path: ROUTES.SETTINGS },
 ];
@@ -63,6 +65,8 @@ export const Header = ({ onMenuClick, isDark, onThemeToggle }) => {
       ? SELLER_SEARCH_ITEMS
       : user?.role === 'field_agent'
       ? [{ label: 'Field Agent Portal', category: 'Field Ops', path: ROUTES.FIELD_AGENT }]
+      : user?.role === 'salesman'
+      ? [{ label: 'Salesman Portal', category: 'Field Ops', path: ROUTES.SALESMAN }]
       : STAFF_SEARCH_ITEMS;
     const q = searchQuery.trim().toLowerCase();
     if (!q) return base.slice(0, 6);

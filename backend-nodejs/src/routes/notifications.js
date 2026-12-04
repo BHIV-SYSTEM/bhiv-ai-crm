@@ -1,6 +1,12 @@
 import { Router } from 'express';
 import { protect } from '../middleware/auth.js';
 import Notification from '../models/Notification.js';
+import {
+  getPublicVapidKey,
+  saveUserPushSubscription,
+  removeUserPushSubscription,
+  notifyAdminsAndManagers,
+} from '../services/pushNotificationService.js';
 
 /**
  * /api/notifications — SETU operational inbox (orders, shipping, invoices).
@@ -79,6 +85,67 @@ router.put('/read-all', async (req, res) => {
     res.json({ success: true, data: { modified: result.modifiedCount || 0 } });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message || 'Failed to update notifications' });
+  }
+});
+
+/** GET /api/notifications/vapid-public-key */
+router.get('/vapid-public-key', async (req, res) => {
+  try {
+    const publicKey = await getPublicVapidKey();
+    res.json({ success: true, data: { publicKey } });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message || 'Failed to resolve VAPID key' });
+  }
+});
+
+/** POST /api/notifications/push-subscribe */
+router.post('/push-subscribe', async (req, res) => {
+  try {
+    const { subscription } = req.body ?? {};
+    const saved = await saveUserPushSubscription({
+      userId: req.user._id,
+      role: req.user.role,
+      subscription,
+      userAgent: req.get('user-agent') || '',
+    });
+    res.status(201).json({ success: true, data: { subscribed: true, id: saved._id } });
+  } catch (err) {
+    res.status(err.status || 500).json({
+      success: false,
+      message: err.message || 'Failed to save push subscription',
+    });
+  }
+});
+
+/** POST /api/notifications/push-unsubscribe */
+router.post('/push-unsubscribe', async (req, res) => {
+  try {
+    await removeUserPushSubscription({
+      userId: req.user._id,
+      endpoint: req.body?.endpoint,
+    });
+    res.json({ success: true, data: { unsubscribed: true } });
+  } catch (err) {
+    res.status(500).json({
+      success: false,
+      message: err.message || 'Failed to remove push subscription',
+    });
+  }
+});
+
+/** POST /api/notifications/test-push */
+router.post('/test-push', async (req, res) => {
+  try {
+    await notifyAdminsAndManagers({
+      type: 'system',
+      level: 'info',
+      title: 'SETU Phone Alerts Active',
+      body: `Test push notification triggered by ${req.user.name}.`,
+      url: '/salesman-tracking',
+    });
+    res.json({ success: true, message: 'Test notification dispatched to subscribed devices.' });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message || 'Failed to send test push' });
   }
 });
 

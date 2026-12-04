@@ -59,6 +59,8 @@ const Login = () => {
       // staff/admin -> the SETU dashboard (owner of every product).
       if (role === 'customer') navigate('/customer-portal');
       else if (role === 'seller') navigate('/seller-portal');
+      else if (role === 'field_agent') navigate('/field-agent');
+      else if (role === 'salesman') navigate('/salesman');
       else navigate('/');
     } catch (err) {
       console.error('Login error:', err);

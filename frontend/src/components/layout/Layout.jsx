@@ -4,19 +4,21 @@ import Sidebar from './Sidebar';
 import Header from './Header';
 import DeviceNotificationBanner from '../common/DeviceNotificationBanner';
 import { useDeviceNotificationSync } from '@/hooks/useDeviceNotificationSync';
+import { usePushNotifications } from '@/hooks/usePushNotifications';
 import { useAuth } from '@/context/MongoAuthContext';
 import { cn } from '@/utils/helpers';
 
 export const Layout = () => {
   const { user } = useAuth();
   const location = useLocation();
-  const isAgentRoute = location.pathname.startsWith('/field-agent');
+  const isAgentRoute = location.pathname.startsWith('/field-agent') || location.pathname.startsWith('/salesman');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [isDark, setIsDark] = useState(false);
 
-  // Activate global background device notification sync
+  // Activate global background device notification sync & Web Push registration
   useDeviceNotificationSync();
+  usePushNotifications();
 
   useEffect(() => {
     const stored = localStorage.getItem('theme');
@@ -65,7 +67,7 @@ export const Layout = () => {
     }
   };
 
-  if (user?.role === 'field_agent') {
+  if (user?.role === 'field_agent' || user?.role === 'salesman') {
     return (
       <div className="min-h-screen bg-[#f8fafc] dark:bg-[#0b0f19] text-slate-900 dark:text-slate-100 antialiased font-sans flex flex-col justify-between">
         <main className="w-full flex-1">

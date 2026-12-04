@@ -3,7 +3,8 @@ export const USER_ROLES = {
   MANAGER: 'manager',
   SELLER: 'seller',
   CUSTOMER: 'customer',
-  FIELD_AGENT: 'field_agent'
+  FIELD_AGENT: 'field_agent',
+  SALESMAN: 'salesman'
 };
 
 export const ORDER_STATUS = {

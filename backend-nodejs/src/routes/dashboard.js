@@ -4,6 +4,7 @@ import Product from '../models/Product.js';
 import Order from '../models/Order.js';
 import RestockRequest from '../models/RestockRequest.js';
 import FieldAgentTask from '../models/FieldAgentTask.js';
+import SalesmanVisit from '../models/SalesmanVisit.js';
 import { protect } from '../middleware/auth.js';
 import { isAdminOrManager, denyPortalRoles } from '../middleware/authorize.js';
 import { HTTP_STATUS, ORDER_STATUS, USER_ROLES, RESTOCK_STATUS } from '../config/constants.js';
@@ -268,6 +269,65 @@ router.get('/alerts', isAdminOrManager, async (req, res) => {
         storeName: task.store?.name,
         targetUrl: `/field-reviews?taskId=${task.taskId}`,
         timestamp: task.updatedAt || new Date()
+      });
+    });
+
+    // Recent Salesman Check-ins, Photos, Payments, and Order Notes (last 24h)
+    const recentVisits = await SalesmanVisit.find({
+      updatedAt: { $gte: new Date(Date.now() - 24 * 60 * 60 * 1000) }
+    })
+      .populate('salesmanId', 'name email')
+      .sort({ updatedAt: -1 })
+      .limit(25);
+
+    recentVisits.forEach(visit => {
+      const salesmanName = visit.salesmanId?.name || 'Salesman';
+      const shopName = visit.shopSnapshot?.name || visit.shopId;
+
+      alerts.push({
+        id: `sm_checkin_${visit.visitId}`,
+        type: 'salesman_checkin',
+        severity: 'info',
+        title: `Salesman Check-In: ${shopName}`,
+        message: `${salesmanName} checked in at ${shopName} (${Math.round(visit.checkIn?.distanceMeters || 0)}m away).`,
+        targetUrl: `/salesman-tracking?visitId=${encodeURIComponent(visit.visitId)}`,
+        timestamp: visit.checkIn?.checkedInAt || visit.createdAt || new Date(),
+      });
+
+      (visit.photos || []).forEach(photo => {
+        alerts.push({
+          id: `sm_photo_${photo.proofId}`,
+          type: 'salesman_photo',
+          severity: 'info',
+          title: `Shop Photo Sent: ${shopName}`,
+          message: `${salesmanName} uploaded a shop photo for ${shopName}.`,
+          targetUrl: `/salesman-tracking?visitId=${encodeURIComponent(visit.visitId)}`,
+          timestamp: photo.uploadedAt || visit.updatedAt || new Date(),
+        });
+      });
+
+      (visit.payments || []).forEach(payment => {
+        alerts.push({
+          id: `sm_pay_${payment.paymentId}`,
+          type: 'salesman_payment',
+          severity: 'warning',
+          title: `Payment ₹${Number(payment.amount || 0).toLocaleString('en-IN')} (${payment.mode})`,
+          message: `${salesmanName} recorded payment at ${shopName}.`,
+          targetUrl: `/salesman-tracking?visitId=${encodeURIComponent(visit.visitId)}&tab=payments`,
+          timestamp: payment.recordedAt || visit.updatedAt || new Date(),
+        });
+      });
+
+      (visit.orderNotes || []).forEach(note => {
+        alerts.push({
+          id: `sm_order_${note.orderNoteId}`,
+          type: 'salesman_order',
+          severity: note.status === 'NEW' ? 'critical' : 'info',
+          title: `Order Note: ${shopName}`,
+          message: `${salesmanName}: ${note.noteText.slice(0, 80)}`,
+          targetUrl: `/salesman-tracking?visitId=${encodeURIComponent(visit.visitId)}&tab=orders`,
+          timestamp: note.createdAt || visit.updatedAt || new Date(),
+        });
       });
     });
 

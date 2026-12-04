@@ -40,6 +40,8 @@ const ShippingPortal = lazy(() => import('./pages/ShippingPortal'));
 const SellerShell = lazy(() => import('./components/layout/SellerShell'));
 const FieldProofReviews = lazy(() => import('./pages/FieldProofReviews'));
 const FieldAgent = lazy(() => import('./pages/FieldAgent'));
+const SalesmanPortal = lazy(() => import('./pages/SalesmanPortal'));
+const SalesmanTracking = lazy(() => import('./pages/SalesmanTracking'));
 
 // Auth Pages (non-login flows lazy-loaded)
 const Signup = lazy(() => import('./pages/auth/Signup'));
@@ -105,6 +107,8 @@ function App() {
             <Route path={ROUTES.BRIGHT_CONNECTION} element={<BrightConnectionDemo />} />
             <Route path={ROUTES.FIELD_REVIEWS} element={<FieldProofReviews />} />
             <Route path={ROUTES.FIELD_AGENT} element={<FieldAgent />} />
+            <Route path={ROUTES.SALESMAN} element={<SalesmanPortal />} />
+            <Route path={ROUTES.SALESMAN_TRACKING} element={<SalesmanTracking />} />
             <Route path="/customer-portal" element={<CustomerDashboard />} />
             <Route path="/customer-portal/orders" element={<CustomerOrders />} />
             <Route path="/customer-portal/account" element={<CustomerAccount />} />
