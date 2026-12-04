@@ -1,8 +1,9 @@
-import { createRequire } from 'node:module';
+import {
+  generateVAPIDKeys,
+  setVapidDetails,
+  sendNotification,
+} from 'web-push';
 import mongoose from 'mongoose';
-
-const require = createRequire(import.meta.url);
-const webpush = require('web-push');
 import PushSubscription from '../models/PushSubscription.js';
 import Notification from '../models/Notification.js';
 import User from '../models/User.js';
@@ -37,7 +38,7 @@ export async function ensureVapidKeys() {
   } else if (mongoose.connection.readyState === 1) {
     let existing = await PushVapidConfig.findOne({ key: 'default_vapid' }).lean();
     if (!existing) {
-      const generated = webpush.generateVAPIDKeys();
+      const generated = generateVAPIDKeys();
       try {
         existing = await PushVapidConfig.create({
           key: 'default_vapid',
@@ -57,12 +58,12 @@ export async function ensureVapidKeys() {
   }
 
   if (!cachedVapidKeys) {
-    const generated = webpush.generateVAPIDKeys();
+    const generated = generateVAPIDKeys();
     cachedVapidKeys = generated;
   }
 
   const subject = process.env.VAPID_SUBJECT || 'mailto:admin@bhiv-setu.local';
-  webpush.setVapidDetails(
+  setVapidDetails(
     subject,
     cachedVapidKeys.publicKey,
     cachedVapidKeys.privateKey
@@ -174,7 +175,7 @@ export async function notifyAdminsAndManagers({
     await Promise.allSettled(
       subscriptions.map(async (sub) => {
         try {
-          await webpush.sendNotification(
+          await sendNotification(
             {
               endpoint: sub.endpoint,
               keys: {
