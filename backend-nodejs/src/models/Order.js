@@ -1,7 +1,13 @@
 import mongoose from 'mongoose';
-import { ORDER_STATUS } from '../config/constants.js';
+import { ORDER_STATUS, DEFAULT_TENANT_ID } from '../config/constants.js';
 
 const orderSchema = new mongoose.Schema({
+  tenant_id: {
+    type: String,
+    default: DEFAULT_TENANT_ID,
+    index: true,
+    trim: true
+  },
   orderNumber: {
     type: String,
     unique: true,

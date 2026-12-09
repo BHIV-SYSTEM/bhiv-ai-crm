@@ -2,6 +2,8 @@ import express from 'express';
 import mongoose from 'mongoose';
 import { protect } from '../middleware/auth.js';
 import { denyPortalRoles } from '../middleware/authorize.js';
+import { tenantFilter, resolveRequestTenantId } from '../utils/tenantScope.js';
+import { DEFAULT_TENANT_ID } from '../config/constants.js';
 
 const router = express.Router();
 
@@ -11,6 +13,7 @@ router.use(denyPortalRoles);
 
 // Mongoose Schema for Agent Logs
 const agentLogSchema = new mongoose.Schema({
+  tenant_id: { type: String, default: DEFAULT_TENANT_ID, index: true, trim: true },
   log_id: { type: String, required: true },
   agent_name: { type: String, default: 'Logistics AI Agent' },
   action: { type: String, required: true },
@@ -78,33 +81,11 @@ router.get('/api/agents', (req, res) => {
 const getLogsHandler = async (req, res) => {
   try {
     const limit = parseInt(req.query.limit) || 100;
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
     let logs = [];
 
     if (mongoose.connection.readyState === 1) {
-      logs = await AgentLog.find().sort({ createdAt: -1 }).limit(limit).lean();
-    }
-
-    if (logs.length === 0) {
-      logs = [
-        {
-          id: 1,
-          log_id: 'LOG-001',
-          agent_name: 'Logistics Agent',
-          action: 'STOCK_CHECK',
-          status: 'SUCCESS',
-          message: 'Inventory check complete. All threshold rules verified.',
-          timestamp: new Date().toISOString()
-        },
-        {
-          id: 2,
-          log_id: 'LOG-002',
-          agent_name: 'Procurement Agent',
-          action: 'AUTO_RESTOCK_TRIGGERED',
-          status: 'SUCCESS',
-          message: 'Low stock alert processed. Restock email dispatched to supplier.',
-          timestamp: new Date(Date.now() - 3600000).toISOString()
-        }
-      ];
+      logs = await AgentLog.find(tFilter).sort({ createdAt: -1 }).limit(limit).lean();
     }
 
     return res.status(200).json({ success: true, logs, count: logs.length });
@@ -122,11 +103,12 @@ const triggerAgentHandler = async (req, res) => {
   try {
     const agentId = req.params.id || 'agent-1';
     const logEntry = {
+      tenant_id: resolveRequestTenantId(req),
       log_id: `LOG-${Date.now().toString().slice(-6)}`,
       agent_name: agentId === 'agent-2' ? 'Procurement Agent' : agentId === 'agent-3' ? 'Delivery Tracking Agent' : 'Logistics AI Agent',
       action: 'MANUAL_TRIGGER_EXECUTION',
       status: 'SUCCESS',
-      details: { triggered_by: 'User Admin', agent_id: agentId }
+      details: { triggered_by: req.user?.name || 'User Admin', agent_id: agentId }
     };
 
     if (mongoose.connection.readyState === 1) {
@@ -172,17 +154,25 @@ router.get('/api/agents/logs', getLogsHandler);
 router.get('/api/agents/activity', getLogsHandler);
 
 // Agent Dashboard endpoints
-router.get('/api/agents/dashboard/metrics', (req, res) => {
-  return res.status(200).json({
-    success: true,
-    metrics: {
-      totalAgents: 3,
-      activeAgents: 3,
-      pausedAgents: 0,
-      totalActions: 441,
-      successRate: 98.5
-    }
-  });
+router.get('/api/agents/dashboard/metrics', async (req, res) => {
+  try {
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
+    const totalActions = mongoose.connection.readyState === 1
+      ? await AgentLog.countDocuments(tFilter)
+      : 0;
+    return res.status(200).json({
+      success: true,
+      metrics: {
+        totalAgents: 3,
+        activeAgents: 3,
+        pausedAgents: 0,
+        totalActions,
+        successRate: totalActions > 0 ? 98.5 : 0
+      }
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
 });
 
 // Dashboard analytics

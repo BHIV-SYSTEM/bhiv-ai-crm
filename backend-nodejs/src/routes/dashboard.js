@@ -8,6 +8,7 @@ import SalesmanVisit from '../models/SalesmanVisit.js';
 import { protect } from '../middleware/auth.js';
 import { isAdminOrManager, denyPortalRoles } from '../middleware/authorize.js';
 import { HTTP_STATUS, ORDER_STATUS, USER_ROLES, RESTOCK_STATUS } from '../config/constants.js';
+import { tenantFilter } from '../utils/tenantScope.js';
 
 const router = express.Router();
 
@@ -22,31 +23,36 @@ router.use(denyPortalRoles);
 router.get('/stats', async (req, res) => {
   try {
     const stats = {};
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
+    const isStaff = [USER_ROLES.SUPER_ADMIN, USER_ROLES.ADMIN, USER_ROLES.MANAGER].includes(req.user.role);
 
-    // User statistics (Admin/Manager only)
-    if (req.user.role === USER_ROLES.ADMIN || req.user.role === USER_ROLES.MANAGER) {
-      const totalUsers = await User.countDocuments();
-      const activeCustomers = await User.countDocuments({ 
-        role: USER_ROLES.CUSTOMER, 
-        isActive: true 
+    // User statistics (Super Admin / Admin / Manager only)
+    if (isStaff) {
+      const userScope = { ...tFilter, role: { $ne: USER_ROLES.SUPER_ADMIN } };
+      const totalUsers = await User.countDocuments(userScope);
+      const activeCustomers = await User.countDocuments({
+        ...tFilter,
+        role: USER_ROLES.CUSTOMER,
+        isActive: true
       });
-      
+
       stats.users = {
         total: totalUsers,
         activeCustomers,
-        adminCount: await User.countDocuments({ role: USER_ROLES.ADMIN }),
-        managerCount: await User.countDocuments({ role: USER_ROLES.MANAGER }),
-        customerCount: await User.countDocuments({ role: USER_ROLES.CUSTOMER })
+        adminCount: await User.countDocuments({ ...tFilter, role: USER_ROLES.ADMIN }),
+        managerCount: await User.countDocuments({ ...tFilter, role: USER_ROLES.MANAGER }),
+        customerCount: await User.countDocuments({ ...tFilter, role: USER_ROLES.CUSTOMER })
       };
     }
 
     // Product statistics
-    const totalProducts = await Product.countDocuments({ isActive: true });
+    const totalProducts = await Product.countDocuments({ ...tFilter, isActive: true });
     const lowStockProducts = await Product.countDocuments({
+      ...tFilter,
       $expr: { $lt: ['$stockQuantity', '$minThreshold'] },
       isActive: true
     });
-    const outOfStock = await Product.countDocuments({ stockQuantity: 0, isActive: true });
+    const outOfStock = await Product.countDocuments({ ...tFilter, stockQuantity: 0, isActive: true });
 
     stats.products = {
       total: totalProducts,
@@ -55,7 +61,7 @@ router.get('/stats', async (req, res) => {
     };
 
     // Order statistics
-    let orderQuery = {};
+    let orderQuery = { ...tFilter };
     if (req.user.role === USER_ROLES.CUSTOMER) {
       orderQuery.customerId = req.user._id;
     }
@@ -73,11 +79,11 @@ router.get('/stats', async (req, res) => {
     };
 
     // Revenue statistics (Admin/Manager only)
-    if (req.user.role === USER_ROLES.ADMIN || req.user.role === USER_ROLES.MANAGER) {
-      const deliveredOrdersList = await Order.find({ status: ORDER_STATUS.DELIVERED });
+    if (isStaff) {
+      const deliveredOrdersList = await Order.find({ ...tFilter, status: ORDER_STATUS.DELIVERED });
       const totalRevenue = deliveredOrdersList.reduce((sum, order) => sum + order.totalAmount, 0);
 
-      const products = await Product.find({ isActive: true });
+      const products = await Product.find({ ...tFilter, isActive: true });
       const totalInventoryValue = products.reduce((sum, p) => sum + (p.costPrice * p.stockQuantity), 0);
 
       stats.revenue = {
@@ -87,6 +93,7 @@ router.get('/stats', async (req, res) => {
 
       // Restock statistics
       const pendingRestocks = await RestockRequest.countDocuments({
+        ...tFilter,
         status: { $in: [RESTOCK_STATUS.PENDING, RESTOCK_STATUS.EMAIL_SENT] }
       });
 
@@ -113,8 +120,10 @@ router.get('/stats', async (req, res) => {
 router.get('/recent-activity', async (req, res) => {
   try {
     const limit = parseInt(req.query.limit) || 10;
-    
-    let orderQuery = {};
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
+    const isStaff = [USER_ROLES.SUPER_ADMIN, USER_ROLES.ADMIN, USER_ROLES.MANAGER].includes(req.user.role);
+
+    let orderQuery = { ...tFilter };
     if (req.user.role === USER_ROLES.CUSTOMER) {
       orderQuery.customerId = req.user._id;
     }
@@ -126,8 +135,9 @@ router.get('/recent-activity', async (req, res) => {
       .populate('items.productId', 'name sku');
 
     let lowStockProducts = [];
-    if (req.user.role === USER_ROLES.ADMIN || req.user.role === USER_ROLES.MANAGER) {
+    if (isStaff) {
       lowStockProducts = await Product.find({
+        ...tFilter,
         $expr: { $lt: ['$stockQuantity', '$minThreshold'] },
         isActive: true
       })
@@ -156,9 +166,12 @@ router.get('/recent-activity', async (req, res) => {
 router.get('/alerts', isAdminOrManager, async (req, res) => {
   try {
     const alerts = [];
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
+    const tIdFilter = tenantFilter(req, { field: 'tenantId', allowAllForSuperAdmin: true });
 
     // Low stock alerts
     const lowStockProducts = await Product.find({
+      ...tFilter,
       $expr: { $lt: ['$stockQuantity', '$minThreshold'] },
       isActive: true
     }).limit(20);
@@ -175,6 +188,7 @@ router.get('/alerts', isAdminOrManager, async (req, res) => {
 
     // Pending restock requests
     const pendingRestocks = await RestockRequest.find({
+      ...tFilter,
       status: { $in: [RESTOCK_STATUS.PENDING, RESTOCK_STATUS.EMAIL_SENT] }
     })
       .populate('productId', 'name sku')
@@ -191,7 +205,7 @@ router.get('/alerts', isAdminOrManager, async (req, res) => {
     });
 
     // Pending orders
-    const pendingOrders = await Order.countDocuments({ status: ORDER_STATUS.PLACED });
+    const pendingOrders = await Order.countDocuments({ ...tFilter, status: ORDER_STATUS.PLACED });
     if (pendingOrders > 0) {
       alerts.push({
         type: 'pending_orders',
@@ -204,6 +218,7 @@ router.get('/alerts', isAdminOrManager, async (req, res) => {
 
     // Field Agent Proof & Arrival Alerts for Manager/Admin operational review
     const pendingTasks = await FieldAgentTask.find({
+      ...tIdFilter,
       $or: [
         { state: { $in: ['PROOF_SUBMITTED', 'REVIEW_REQUIRED'] } },
         { 'proof.reviewState': 'REVIEW_REQUIRED' },
@@ -249,6 +264,7 @@ router.get('/alerts', isAdminOrManager, async (req, res) => {
 
     // Recent Field Task Determinations (Verified or Rejected in last 24h)
     const recentResolved = await FieldAgentTask.find({
+      ...tIdFilter,
       state: { $in: ['VERIFIED', 'REJECTED'] },
       updatedAt: { $gte: new Date(Date.now() - 24 * 60 * 60 * 1000) }
     })
@@ -274,6 +290,7 @@ router.get('/alerts', isAdminOrManager, async (req, res) => {
 
     // Recent Salesman Check-ins, Photos, Payments, and Order Notes (last 24h)
     const recentVisits = await SalesmanVisit.find({
+      ...tIdFilter,
       updatedAt: { $gte: new Date(Date.now() - 24 * 60 * 60 * 1000) }
     })
       .populate('salesmanId', 'name email')
@@ -357,7 +374,8 @@ router.get('/alerts', isAdminOrManager, async (req, res) => {
 // @access  Private
 router.get('/charts', async (req, res) => {
   try {
-    const products = await Product.find({ isActive: true }).limit(10);
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
+    const products = await Product.find({ ...tFilter, isActive: true }).limit(10);
     const categoryCounts = {};
     products.forEach(p => {
       const cat = p.category || 'General';
@@ -375,13 +393,13 @@ router.get('/charts', async (req, res) => {
       success: true,
       data: {
         orderStatus: {
-          PLACED: await Order.countDocuments({ status: ORDER_STATUS.PLACED }),
-          DISPATCHED: await Order.countDocuments({ status: ORDER_STATUS.DISPATCHED }),
-          DELIVERED: await Order.countDocuments({ status: ORDER_STATUS.DELIVERED }),
+          PLACED: await Order.countDocuments({ ...tFilter, status: ORDER_STATUS.PLACED }),
+          DISPATCHED: await Order.countDocuments({ ...tFilter, status: ORDER_STATUS.DISPATCHED }),
+          DELIVERED: await Order.countDocuments({ ...tFilter, status: ORDER_STATUS.DELIVERED }),
           // No CANCELLED status exists in ORDER_STATUS — count the literal
           // value so the query matches nothing instead of silently counting
           // every order (undefined would be stripped from the filter).
-          CANCELLED: await Order.countDocuments({ status: 'CANCELLED' })
+          CANCELLED: await Order.countDocuments({ ...tFilter, status: 'CANCELLED' })
         },
         inventory: {
           labels,

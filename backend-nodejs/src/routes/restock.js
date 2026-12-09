@@ -7,6 +7,7 @@ import { HTTP_STATUS, RESTOCK_STATUS, INVENTORY_CHANGE_TYPE } from '../config/co
 import emailService from '../services/emailService.js';
 import InventoryLog from '../models/InventoryLog.js';
 import { publishPurchaseApproved } from '../services/arthaEventPublisher.js';
+import { tenantFilter, canAccessTenantDoc } from '../utils/tenantScope.js';
 
 const router = express.Router();
 
@@ -20,7 +21,7 @@ router.get('/', isAdminOrManager, async (req, res) => {
   try {
     const { status, page = 1, limit = 50 } = req.query;
     
-    const query = {};
+    const query = { ...tenantFilter(req, { allowAllForSuperAdmin: true }) };
     
     if (status) {
       query.status = status;
@@ -60,7 +61,9 @@ router.get('/', isAdminOrManager, async (req, res) => {
 // @access  Private/Admin/Manager
 router.post('/run-procurement', isAdminOrManager, async (req, res) => {
   try {
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
     const lowStockProducts = await Product.find({
+      ...tFilter,
       isActive: true,
       $expr: { $lt: ['$stockQuantity', '$minThreshold'] }
     }).sort({ stockQuantity: 1 });
@@ -124,6 +127,7 @@ router.post('/run-procurement', isAdminOrManager, async (req, res) => {
 
       if (!request) {
         request = await RestockRequest.create({
+          tenant_id: product.tenant_id,
           productId: product._id,
           productName: product.name,
           sku: product.sku,
@@ -219,6 +223,12 @@ router.post('/:id/resend-email', isAdminOrManager, async (req, res) => {
         message: 'Restock request not found'
       });
     }
+    if (!canAccessTenantDoc(req, request)) {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        message: 'Forbidden: restock request belongs to another company'
+      });
+    }
 
     const emailResult = await emailService.sendRestockEmail(request.productId, request);
 
@@ -260,6 +270,12 @@ router.put('/:id/complete', isAdminOrManager, async (req, res) => {
         message: 'Restock request not found'
       });
     }
+    if (!canAccessTenantDoc(req, request)) {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        message: 'Forbidden: restock request belongs to another company'
+      });
+    }
 
     const product = await Product.findById(request.productId);
 
@@ -277,6 +293,7 @@ router.put('/:id/complete', isAdminOrManager, async (req, res) => {
 
     // Create inventory log
     await InventoryLog.create({
+      tenant_id: product.tenant_id,
       productId: product._id,
       changeType: INVENTORY_CHANGE_TYPE.RESTOCK,
       quantityChanged: receivedQuantity || request.requestedQuantity,
@@ -325,12 +342,15 @@ router.put('/:id/complete', isAdminOrManager, async (req, res) => {
 // @access  Private/Admin/Manager
 router.get('/stats/summary', isAdminOrManager, async (req, res) => {
   try {
-    const totalRequests = await RestockRequest.countDocuments();
-    const pendingRequests = await RestockRequest.countDocuments({ 
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
+    const totalRequests = await RestockRequest.countDocuments(tFilter);
+    const pendingRequests = await RestockRequest.countDocuments({
+      ...tFilter,
       status: { $in: [RESTOCK_STATUS.PENDING, RESTOCK_STATUS.EMAIL_SENT] }
     });
-    const completedRequests = await RestockRequest.countDocuments({ 
-      status: RESTOCK_STATUS.RESTOCKED 
+    const completedRequests = await RestockRequest.countDocuments({
+      ...tFilter,
+      status: RESTOCK_STATUS.RESTOCKED
     });
 
     res.json({

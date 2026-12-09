@@ -5,6 +5,7 @@ import { protect } from '../middleware/auth.js';
 import { isAdminOrManager } from '../middleware/authorize.js';
 import { validate } from '../middleware/validate.js';
 import { HTTP_STATUS } from '../config/constants.js';
+import { tenantFilter, resolveRequestTenantId, canAccessTenantDoc } from '../utils/tenantScope.js';
 
 const router = express.Router();
 
@@ -31,7 +32,7 @@ router.get('/', async (req, res) => {
   try {
     const { search, category, lowStock, page = 1, limit = 50, isActive } = req.query;
     
-    const query = {};
+    const query = { ...tenantFilter(req, { allowAllForSuperAdmin: true }) };
     
     if (search) {
       query.$or = [
@@ -106,6 +107,7 @@ router.post('/', isAdminOrManager, [
 
     const productData = {
       ...req.body,
+      tenant_id: resolveRequestTenantId(req),
       createdBy: req.user._id
     };
 
@@ -147,6 +149,13 @@ router.get('/:id', async (req, res) => {
       });
     }
 
+    if (!canAccessTenantDoc(req, product)) {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        message: 'Forbidden: product belongs to another company'
+      });
+    }
+
     res.json({
       success: true,
       data: { product: req.user.role === 'customer' ? toCustomerProduct(product) : product }
@@ -164,18 +173,28 @@ router.get('/:id', async (req, res) => {
 // @access  Private/Admin/Manager
 router.put('/:id', isAdminOrManager, async (req, res) => {
   try {
-    const product = await Product.findByIdAndUpdate(
-      req.params.id,
-      { $set: req.body },
-      { new: true, runValidators: true }
-    );
-
-    if (!product) {
+    const existing = await Product.findById(req.params.id);
+    if (!existing) {
       return res.status(HTTP_STATUS.NOT_FOUND).json({
         success: false,
         message: 'Product not found'
       });
     }
+    if (!canAccessTenantDoc(req, existing)) {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        message: 'Forbidden: product belongs to another company'
+      });
+    }
+
+    const updatePayload = { ...req.body };
+    delete updatePayload.tenant_id;
+
+    const product = await Product.findByIdAndUpdate(
+      req.params.id,
+      { $set: updatePayload },
+      { new: true, runValidators: true }
+    );
 
     res.json({
       success: true,
@@ -195,14 +214,21 @@ router.put('/:id', isAdminOrManager, async (req, res) => {
 // @access  Private/Admin/Manager
 router.delete('/:id', isAdminOrManager, async (req, res) => {
   try {
-    const product = await Product.findByIdAndDelete(req.params.id);
-
-    if (!product) {
+    const existing = await Product.findById(req.params.id);
+    if (!existing) {
       return res.status(HTTP_STATUS.NOT_FOUND).json({
         success: false,
         message: 'Product not found'
       });
     }
+    if (!canAccessTenantDoc(req, existing)) {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        message: 'Forbidden: product belongs to another company'
+      });
+    }
+
+    await existing.deleteOne();
 
     res.json({
       success: true,
@@ -221,15 +247,17 @@ router.delete('/:id', isAdminOrManager, async (req, res) => {
 // @access  Private/Admin/Manager
 router.get('/stats/summary', isAdminOrManager, async (req, res) => {
   try {
-    const totalProducts = await Product.countDocuments();
-    const activeProducts = await Product.countDocuments({ isActive: true });
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
+    const totalProducts = await Product.countDocuments(tFilter);
+    const activeProducts = await Product.countDocuments({ ...tFilter, isActive: true });
     const lowStockProducts = await Product.countDocuments({
+      ...tFilter,
       $expr: { $lt: ['$stockQuantity', '$minThreshold'] }
     });
-    const outOfStock = await Product.countDocuments({ stockQuantity: 0 });
+    const outOfStock = await Product.countDocuments({ ...tFilter, stockQuantity: 0 });
 
     // Get total inventory value
-    const products = await Product.find();
+    const products = await Product.find(tFilter);
     const totalInventoryValue = products.reduce((sum, p) => sum + (p.costPrice * p.stockQuantity), 0);
     const totalSellingValue = products.reduce((sum, p) => sum + (p.sellingPrice * p.stockQuantity), 0);
 

@@ -39,6 +39,40 @@ const userSchema = new mongoose.Schema({
     phone: { type: String, trim: true },
     gstNumber: { type: String, trim: true }
   },
+  assignedAreas: {
+    type: [String],
+    default: []
+  },
+  territoryLocation: {
+    label: { type: String, trim: true, default: '' },
+    lat: { type: Number },
+    lng: { type: Number },
+    radiusKm: { type: Number, default: 5 }
+  },
+  dutyStatus: {
+    isOnDuty: { type: Boolean, default: true },
+    lastDutyChangeAt: { type: Date },
+    lastDutyAction: { type: String, enum: ['ON_DUTY', 'OFF_DUTY', ''], default: '' },
+    liveLocation: {
+      lat: { type: Number },
+      lng: { type: Number },
+      accuracyMeters: { type: Number },
+      areaLabel: { type: String, trim: true, default: '' },
+      updatedAt: { type: Date }
+    },
+    lastOffDutyLocation: {
+      lat: { type: Number },
+      lng: { type: Number },
+      areaLabel: { type: String, trim: true, default: '' },
+      offDutyAt: { type: Date }
+    },
+    lastOnDutyLocation: {
+      lat: { type: Number },
+      lng: { type: Number },
+      areaLabel: { type: String, trim: true, default: '' },
+      onDutyAt: { type: Date }
+    }
+  },
   isActive: {
     type: Boolean,
     default: true

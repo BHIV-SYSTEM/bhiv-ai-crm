@@ -90,8 +90,7 @@ export const Sidebar = ({ isOpen, onToggle, isCollapsed, onCollapseToggle }) => 
         name: 'CRM & Logistics',
         items: [
           { name: 'Salesman Tracking', icon: MapPinned, path: ROUTES.SALESMAN_TRACKING },
-          { name: 'Proof Approvals', icon: ShieldCheck, path: ROUTES.FIELD_REVIEWS },
-          { name: 'Bright Connection Demo', icon: Zap, path: ROUTES.BRIGHT_CONNECTION },
+          { name: 'Tally Receivables', icon: Zap, path: ROUTES.BRIGHT_CONNECTION },
           { name: 'CRM Management', icon: Users, path: ROUTES.CRM },
           { name: 'Logistics & Inventory', icon: Package, path: ROUTES.LOGISTICS },
           { name: 'Infiverse Monitoring', icon: Cpu, path: ROUTES.INFIVERSE },
@@ -125,6 +124,9 @@ export const Sidebar = ({ isOpen, onToggle, isCollapsed, onCollapseToggle }) => 
       {
         name: 'System',
         items: [
+          ...(user?.role === 'super_admin'
+            ? [{ name: 'Companies', icon: Building2, path: ROUTES.COMPANIES }]
+            : []),
           { name: 'User Management', icon: UsersRound, path: ROUTES.USERS },
           { name: 'Notifications', icon: Bell, path: ROUTES.NOTIFICATIONS },
           { name: 'Settings', icon: Settings, path: ROUTES.SETTINGS },
@@ -154,49 +156,57 @@ export const Sidebar = ({ isOpen, onToggle, isCollapsed, onCollapseToggle }) => 
       {/* Sidebar */}
       <aside
         className={cn(
-          'fixed left-0 top-0 z-50 h-screen bg-white dark:bg-[#0f172a] text-slate-700 dark:text-slate-300 border-r border-slate-200 dark:border-slate-800/90 shadow-sm dark:shadow-lg transition-all duration-300 flex flex-col select-none',
+          'fixed left-0 top-0 z-50 h-screen bg-white dark:bg-[#0f172a] text-slate-700 dark:text-slate-300 border-r border-slate-200/80 dark:border-slate-800/90 shadow-sm dark:shadow-lg transition-all duration-300 flex flex-col select-none',
           isCollapsed ? 'w-16' : 'w-64',
           isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         )}
       >
-        {/* Logo */}
-        <div className="h-14 flex items-center justify-between px-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#090d16]">
+        {/* Floating Desktop Collapse Toggle on Edge */}
+        <button
+          onClick={onCollapseToggle}
+          className="hidden lg:flex items-center justify-center w-6 h-6 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-300 hover:text-blue-600 dark:hover:text-white hover:border-blue-500/40 shadow-sm transition-all absolute -right-3 top-4 z-50"
+          aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          title={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+        >
+          {isCollapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronLeft className="h-3.5 w-3.5" />}
+        </button>
+
+        {/* Logo Header */}
+        <div
+          className={cn(
+            'h-14 shrink-0 flex items-center border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-[#090d16]',
+            isCollapsed ? 'justify-center px-2' : 'justify-between px-4'
+          )}
+        >
           {!isCollapsed ? (
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white font-bold text-sm tracking-wide shadow-sm shadow-blue-500/25">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 shrink-0 rounded-lg bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white font-bold text-sm tracking-wide shadow-sm shadow-blue-500/25">
                 S
               </div>
-              <div>
+              <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <h1 className="text-sm font-bold tracking-tight text-slate-900 dark:text-white uppercase">
+                  <h1 className="text-sm font-bold tracking-tight text-slate-900 dark:text-white uppercase leading-none">
                     SETU
                   </h1>
-                  <span className="text-[10px] bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 font-semibold px-1.5 py-0.5 rounded border border-blue-200 dark:border-blue-500/30">
+                  <span className="text-[10px] bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 font-semibold px-1.5 py-0.5 rounded border border-blue-200 dark:border-blue-500/30 leading-none">
                     CRM
                   </span>
                 </div>
-                <p className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">Enterprise Suite</p>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 font-medium mt-0.5 truncate">
+                  Enterprise Suite
+                </p>
               </div>
             </div>
           ) : (
-            <div className="w-8 h-8 mx-auto rounded-lg bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white font-bold text-sm shadow-sm shadow-blue-500/25">
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white font-bold text-sm shadow-sm shadow-blue-500/25">
               S
             </div>
           )}
 
-          {/* Desktop collapse toggle */}
-          <button
-            onClick={onCollapseToggle}
-            className="hidden lg:flex items-center justify-center w-7 h-7 rounded text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
-            aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-          >
-            {isCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
-          </button>
-
           {/* Mobile close button */}
           <button
             onClick={onToggle}
-            className="lg:hidden flex items-center justify-center w-7 h-7 rounded text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
+            className="lg:hidden flex items-center justify-center w-7 h-7 rounded-md text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
             aria-label="Close sidebar"
           >
             <X className="h-4 w-4" />
@@ -204,7 +214,7 @@ export const Sidebar = ({ isOpen, onToggle, isCollapsed, onCollapseToggle }) => 
         </div>
 
         {/* Navigation */}
-        <nav className="flex-1 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-300 dark:scrollbar-thumb-slate-700 scrollbar-track-transparent p-2.5 space-y-4 h-[calc(100vh-3.5rem)]">
+        <nav className="flex-1 min-h-0 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-300 dark:scrollbar-thumb-slate-700 scrollbar-track-transparent px-2.5 py-3 space-y-4">
           {navigation.map((section, idx) => (
             <div key={idx}>
               {section.items ? (
@@ -216,9 +226,9 @@ export const Sidebar = ({ isOpen, onToggle, isCollapsed, onCollapseToggle }) => 
                     </h3>
                   )}
                   {isCollapsed && (
-                    <div className="w-full h-px bg-slate-200 dark:bg-slate-800 my-2" />
+                    <div className="w-6 mx-auto h-px bg-slate-200 dark:bg-slate-800 my-2" />
                   )}
-                  <div className="space-y-0.5">
+                  <div className="space-y-1">
                     {section.items.map((item) => (
                       <NavItem
                         key={item.path}
@@ -242,15 +252,16 @@ export const Sidebar = ({ isOpen, onToggle, isCollapsed, onCollapseToggle }) => 
         </nav>
 
         {/* Sign Out button */}
-        <div className="border-t border-slate-200 dark:border-slate-800/80 p-3 bg-slate-50/80 dark:bg-[#090d16]/80">
+        <div className="shrink-0 border-t border-slate-200/80 dark:border-slate-800/80 p-2.5 bg-slate-50/80 dark:bg-[#090d16]/80">
           <button
             className={cn(
-              'w-full flex items-center justify-center text-slate-600 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 border border-slate-200 dark:border-slate-800 hover:border-rose-200 dark:hover:border-rose-500/30 rounded-lg py-2 px-3 text-xs font-medium transition-all',
-              isCollapsed && 'px-0'
+              'flex items-center justify-center text-slate-600 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 border border-slate-200 dark:border-slate-800 hover:border-rose-200 dark:hover:border-rose-500/30 rounded-lg text-xs font-medium transition-all',
+              isCollapsed ? 'w-10 h-9 mx-auto px-0' : 'w-full py-2 px-3'
             )}
             onClick={handleLogout}
+            title={isCollapsed ? 'Sign Out' : undefined}
           >
-            <LogOut className={cn('h-4 w-4', !isCollapsed && 'mr-2')} />
+            <LogOut className={cn('h-4 w-4 shrink-0', !isCollapsed && 'mr-2')} />
             {!isCollapsed && <span>Sign Out</span>}
           </button>
         </div>
@@ -339,8 +350,8 @@ const NavItem = ({ item, isCollapsed, onClick }) => {
         href={item.path}
         onClick={handleExternalClick}
         className={cn(
-          'flex items-center gap-3 px-3 py-2 rounded-lg transition-colors text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/60 group relative text-xs font-medium',
-          isCollapsed && 'justify-center px-2'
+          'flex items-center rounded-lg transition-colors text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/60 group relative text-xs font-medium',
+          isCollapsed ? 'w-10 h-10 mx-auto justify-center p-0' : 'gap-3 px-3 py-2'
         )}
         title={isCollapsed ? item.name : undefined}
       >
@@ -369,11 +380,11 @@ const NavItem = ({ item, isCollapsed, onClick }) => {
       className={({ isActive }) => {
         const active = isTabMatch !== null ? isTabMatch : isActive;
         return cn(
-          'flex items-center gap-3 px-3 py-2 rounded-lg transition-all duration-150 group relative text-xs font-medium',
+          'flex items-center rounded-lg transition-all duration-150 group relative text-xs font-medium',
           active
             ? 'bg-blue-50 text-blue-700 border border-blue-200/80 dark:bg-transparent dark:bg-gradient-to-r dark:from-blue-600/20 dark:to-blue-500/5 dark:text-blue-400 dark:border-blue-500/30 font-semibold shadow-xs'
             : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-slate-800/60 border border-transparent',
-          isCollapsed && 'justify-center px-2'
+          isCollapsed ? 'w-10 h-10 mx-auto justify-center p-0' : 'gap-3 px-3 py-2'
         );
       }}
       title={isCollapsed ? item.name : undefined}

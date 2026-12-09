@@ -15,6 +15,10 @@ apiClient.interceptors.request.use(
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
+    const activeTenant = localStorage.getItem('setu_active_tenant');
+    if (activeTenant && activeTenant !== 'all') {
+      config.headers['X-Tenant-Id'] = activeTenant;
+    }
     return config;
   },
   (error) => {

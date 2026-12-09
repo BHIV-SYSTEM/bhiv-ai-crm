@@ -1,24 +1,45 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { 
-  Bot, Play, Pause, RefreshCw, Settings, Activity, 
-  TrendingUp, Zap, CheckCircle, AlertCircle, Clock, AlertTriangle
+import toast from 'react-hot-toast';
+import {
+  Bot,
+  Play,
+  Pause,
+  RefreshCw,
+  Settings,
+  Activity,
+  TrendingUp,
+  Zap,
+  CheckCircle,
+  AlertCircle,
+  Loader2,
 } from 'lucide-react';
-import Card, { CardHeader, CardTitle, CardContent } from '../components/common/ui/Card';
-import MetricCard from '../components/common/charts/MetricCard';
-import Button from '../components/common/ui/Button';
-import Badge from '../components/common/ui/Badge';
-import { Alert } from '../components/common/ui/Alert';
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../components/common/ui/Table';
-import { LoadingSpinner } from '../components/common/ui/Spinner';
-import { agentAPI } from '../services/api/agentAPI';
-import { logisticsAPI } from '../services/api/logisticsAPI';
+import Card, { CardHeader, CardTitle, CardContent } from '@/components/common/ui/Card';
+import MetricCard from '@/components/common/charts/MetricCard';
+import Button from '@/components/common/ui/Button';
+import Badge from '@/components/common/ui/Badge';
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from '@/components/common/ui/Table';
+import { Modal } from '@/components/common/ui/Modal';
+import { agentAPI } from '@/services/api/agentAPI';
+import { logisticsAPI } from '@/services/api/logisticsAPI';
 import { formatRelativeTime } from '@/utils/dateUtils';
+import { cn } from '@/utils/helpers';
 
 export const Agents = () => {
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [workingAgentId, setWorkingAgentId] = useState(null);
   const [agents, setAgents] = useState([]);
   const [agentLogs, setAgentLogs] = useState([]);
+  const [selectedAgent, setSelectedAgent] = useState(null);
+  const [showGlobalSettingsModal, setShowGlobalSettingsModal] = useState(false);
+
   const [metrics, setMetrics] = useState({
     totalAgents: 0,
     activeAgents: 0,
@@ -27,350 +48,481 @@ export const Agents = () => {
     successRate: 0,
   });
 
-  // Fetch agent data
-  const fetchAgentData = useCallback(async () => {
+  const fetchAgentData = useCallback(async (isManual = false) => {
     try {
-      setLoading(true);
-      setError(null);
+      if (isManual) setRefreshing(true);
+      else setLoading(true);
 
-      // Fetch agents
-      try {
-        const agentsResponse = await agentAPI.getAgents();
-        const agentsData = agentsResponse.data?.agents || agentsResponse.data || [];
-        setAgents(agentsData.map(agent => ({
-          id: agent.id || agent.agent_id,
-          name: agent.name || agent.agent_name || 'Unknown Agent',
+      const [agentsRes, logsRes, altLogsRes] = await Promise.allSettled([
+        agentAPI.getAgents(),
+        logisticsAPI.getAgentLogs({ limit: 100 }),
+        agentAPI.getAgentLogs({ limit: 100 }),
+      ]);
+
+      if (agentsRes.status === 'fulfilled') {
+        const rawAgents =
+          agentsRes.value?.data?.data?.agents ||
+          agentsRes.value?.data?.agents ||
+          agentsRes.value?.data ||
+          [];
+        const list = Array.isArray(rawAgents) ? rawAgents : [];
+
+        const normalized = list.map((agent, idx) => ({
+          id: agent.id || agent.agent_id || `agent-${idx}`,
+          name: agent.name || agent.agent_name || 'AI Agent',
           type: agent.type || agent.agent_type || 'general',
           status: agent.status || 'active',
-          description: agent.description || agent.purpose || 'No description',
-          lastRun: agent.last_run ? new Date(agent.last_run) : new Date(),
-          actionsToday: agent.actions_today || agent.actions_count || 0,
-          successRate: parseFloat(agent.success_rate || 0),
-          avgExecutionTime: agent.avg_execution_time || '0s',
-        })));
+          description: agent.description || agent.purpose || 'Autonomous workflow worker.',
+          lastRun: agent.last_run ? new Date(agent.last_run) : null,
+          actionsToday: Number(agent.actions_today || agent.actions_count || 0),
+          successRate: parseFloat(agent.success_rate || 0) || 0,
+          avgExecutionTime: agent.avg_execution_time || '—',
+        }));
 
-        // Calculate metrics
-        const totalAgents = agentsData.length;
-        const activeAgents = agentsData.filter(a => (a.status || 'active') === 'active').length;
-        const pausedAgents = agentsData.filter(a => (a.status || 'active') === 'paused').length;
-        const totalActions = agentsData.reduce((sum, a) => sum + (a.actions_today || 0), 0);
-        const avgSuccessRate = agentsData.length > 0 
-          ? agentsData.reduce((sum, a) => sum + parseFloat(a.success_rate || 0), 0) / agentsData.length 
-          : 0;
+        setAgents(normalized);
+
+        const activeCount = normalized.filter((a) => a.status === 'active').length;
+        const pausedCount = normalized.filter((a) => a.status === 'paused').length;
+        const totalActions = normalized.reduce((sum, a) => sum + a.actionsToday, 0);
+        const avgSuccess =
+          normalized.length > 0
+            ? normalized.reduce((sum, a) => sum + a.successRate, 0) / normalized.length
+            : 0;
 
         setMetrics({
-          totalAgents,
-          activeAgents,
-          pausedAgents,
+          totalAgents: normalized.length,
+          activeAgents: activeCount,
+          pausedAgents: pausedCount,
           totalActions,
-          successRate: Math.round(avgSuccessRate * 10) / 10,
+          successRate: Math.round(avgSuccess * 10) / 10,
         });
-      } catch (err) {
-        console.warn('Failed to fetch agents:', err);
-        // Try alternative endpoint
-        try {
-          const statusResponse = await fetch('/api/agent/status');
-          if (statusResponse.ok) {
-            const statusData = await statusResponse.json();
-            // Transform status data to agents format
-          }
-        } catch (e) {
-          console.warn('Alternative endpoint also failed:', e);
-        }
       }
 
-      // Fetch agent logs
-      try {
-        const logsResponse = await logisticsAPI.getAgentLogs({ limit: 100 });
-        const logsData = logsResponse.data?.logs || logsResponse.data || [];
-        setAgentLogs(logsData.map(log => ({
-          id: log.id || log.log_id,
-          agent: log.agent || log.agent_name || 'Unknown',
-          action: log.action || log.message || 'Action performed',
-          status: log.status || 'success',
-          timestamp: log.timestamp ? new Date(log.timestamp) : new Date(),
-        })));
-      } catch (err) {
-        console.warn('Failed to fetch agent logs:', err);
-        // Try agentAPI logs endpoint
-        try {
-          const agentLogsResponse = await agentAPI.getAgentLogs({ limit: 100 });
-          const agentLogsData = agentLogsResponse.data?.logs || agentLogsResponse.data || [];
-          setAgentLogs(agentLogsData.map(log => ({
-            id: log.id || log.log_id,
-            agent: log.agent || log.agent_name || 'Unknown',
-            action: log.action || log.message || 'Action performed',
+      const logSource =
+        logsRes.status === 'fulfilled'
+          ? logsRes.value
+          : altLogsRes.status === 'fulfilled'
+            ? altLogsRes.value
+            : null;
+
+      if (logSource) {
+        const rawLogs =
+          logSource.data?.data?.logs ||
+          logSource.data?.logs ||
+          (Array.isArray(logSource.data) ? logSource.data : []);
+        setAgentLogs(
+          (Array.isArray(rawLogs) ? rawLogs : []).map((log, idx) => ({
+            id: log.id || log.log_id || log._id || `log-${idx}`,
+            agent: log.agent || log.agent_name || 'System Agent',
+            action: log.action || log.message || 'Action executed',
             status: log.status || 'success',
             timestamp: log.timestamp ? new Date(log.timestamp) : new Date(),
-          })));
-        } catch (e) {
-          console.warn('Agent logs endpoint also failed:', e);
-        }
+          }))
+        );
       }
 
+      if (isManual) {
+        toast.success('Agent telemetry synced');
+      }
     } catch (err) {
-      console.error('Error fetching agent data:', err);
-      setError(err.response?.data?.detail || err.message || 'Failed to load agent data');
+      toast.error(err.response?.data?.message || err.message || 'Failed to load AI agents');
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchAgentData();
-    
-    // Auto-refresh every 30 seconds
-    const interval = setInterval(() => {
-      fetchAgentData();
-    }, 30000);
-
-    return () => clearInterval(interval);
+    fetchAgentData(false);
   }, [fetchAgentData]);
-
-  const getStatusVariant = (status) => {
-    const variants = {
-      active: 'success',
-      paused: 'warning',
-      error: 'destructive',
-    };
-    return variants[status] || 'default';
-  };
 
   const handleRunAgent = async (agentId) => {
     try {
-      setLoading(true);
+      setWorkingAgentId(agentId);
       await agentAPI.triggerAgent(agentId, {});
-      // Refresh data after triggering
-      setTimeout(() => {
-        fetchAgentData();
-      }, 2000);
-    } catch (error) {
-      console.error('Error running agent:', error);
-      setError(error.response?.data?.detail || error.message || 'Failed to run agent');
+      toast.success('Agent execution triggered');
+      await fetchAgentData(false);
+    } catch (err) {
+      toast.error(err.response?.data?.message || err.message || 'Failed to trigger agent');
     } finally {
-      setLoading(false);
+      setWorkingAgentId(null);
     }
   };
 
   const handlePauseAgent = async (agentId) => {
     try {
-      setLoading(true);
+      setWorkingAgentId(agentId);
       await agentAPI.pauseAgent(agentId);
-      // Refresh data after pausing
-      setTimeout(() => {
-        fetchAgentData();
-      }, 1000);
-    } catch (error) {
-      console.error('Error pausing agent:', error);
-      setError(error.response?.data?.detail || error.message || 'Failed to pause agent');
+      toast.success('Agent paused');
+      await fetchAgentData(false);
+    } catch (err) {
+      toast.error(err.response?.data?.message || err.message || 'Failed to pause agent');
     } finally {
-      setLoading(false);
+      setWorkingAgentId(null);
     }
   };
 
   const handleResumeAgent = async (agentId) => {
     try {
-      setLoading(true);
+      setWorkingAgentId(agentId);
       await agentAPI.resumeAgent(agentId);
-      // Refresh data after resuming
-      setTimeout(() => {
-        fetchAgentData();
-      }, 1000);
-    } catch (error) {
-      console.error('Error resuming agent:', error);
-      setError(error.response?.data?.detail || error.message || 'Failed to resume agent');
+      toast.success('Agent resumed');
+      await fetchAgentData(false);
+    } catch (err) {
+      toast.error(err.response?.data?.message || err.message || 'Failed to resume agent');
     } finally {
-      setLoading(false);
+      setWorkingAgentId(null);
     }
   };
 
-  if (loading) {
-    return <LoadingSpinner text="Loading agents..." />;
-  }
+  const getStatusVariant = (status) => {
+    const s = String(status || '').toLowerCase();
+    if (s === 'active') return 'success';
+    if (s === 'paused') return 'warning';
+    if (s === 'error') return 'destructive';
+    return 'secondary';
+  };
 
   return (
     <div className="space-y-6 animate-fade-in">
-      {/* Page Header */}
-      <div className="flex items-center justify-between">
+      {/* Unified Top Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-heading font-bold tracking-tight">AI Agents Control</h1>
-          <p className="text-muted-foreground mt-1">
-            Manage and monitor your AI agents
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl sm:text-3xl font-heading font-bold tracking-tight text-foreground">
+              AI Agents Control
+            </h1>
+            <Badge variant="primary" className="text-[11px] font-semibold">
+              {metrics.activeAgents} Active
+            </Badge>
+          </div>
+          <p className="text-sm text-muted-foreground mt-1">
+            Monitor autonomous logistics workers, trigger runs, and inspect execution activity.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={fetchAgentData}>
-            <RefreshCw className="h-4 w-4 mr-2" />
+
+        <div className="flex items-center gap-2.5">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => fetchAgentData(true)}
+            disabled={refreshing}
+            className="gap-2"
+          >
+            <RefreshCw className={cn('h-4 w-4', refreshing && 'animate-spin')} />
             Refresh
           </Button>
-          <Button>
-            <Settings className="h-4 w-4 mr-2" />
-            Agent Settings
+          <Button
+            size="sm"
+            onClick={() => setShowGlobalSettingsModal(true)}
+            className="gap-2"
+          >
+            <Settings className="h-4 w-4" />
+            Agent Policy
           </Button>
         </div>
       </div>
 
-      {/* Error Alert */}
-      {error && (
-        <Alert variant="destructive" onClose={() => setError(null)}>
-          <AlertTriangle className="h-4 w-4 mr-2" />
-          {error}
-        </Alert>
-      )}
+      {/* KPI Metrics */}
+      {loading && agents.length === 0 ? (
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+          {[1, 2, 3, 4, 5].map((idx) => (
+            <div key={idx} className="h-28 rounded-xl border border-border bg-card animate-pulse" />
+          ))}
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+            <MetricCard
+              title="Total Agents"
+              value={metrics.totalAgents.toLocaleString()}
+              icon={Bot}
+              variant="primary"
+            />
+            <MetricCard
+              title="Active Agents"
+              value={metrics.activeAgents.toLocaleString()}
+              icon={Zap}
+              variant="success"
+            />
+            <MetricCard
+              title="Paused Agents"
+              value={metrics.pausedAgents.toLocaleString()}
+              icon={Pause}
+              variant="accent"
+            />
+            <MetricCard
+              title="Actions Today"
+              value={metrics.totalActions.toLocaleString()}
+              icon={Activity}
+              variant="purple"
+            />
+            <MetricCard
+              title="Success Rate"
+              value={`${metrics.successRate}%`}
+              icon={TrendingUp}
+              variant="secondary"
+            />
+          </div>
 
-      {/* Metrics */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-6">
-        <MetricCard
-          title="Total Agents"
-          value={metrics.totalAgents.toLocaleString()}
-          icon={Bot}
-          variant="primary"
-        />
-        <MetricCard
-          title="Active Agents"
-          value={metrics.activeAgents.toLocaleString()}
-          icon={Zap}
-          variant="success"
-        />
-        <MetricCard
-          title="Paused Agents"
-          value={metrics.pausedAgents.toLocaleString()}
-          icon={Pause}
-          variant="warning"
-        />
-        <MetricCard
-          title="Total Actions"
-          value={metrics.totalActions.toLocaleString()}
-          icon={Activity}
-          variant="accent"
-        />
-        <MetricCard
-          title="Success Rate"
-          value={`${metrics.successRate}%`}
-          icon={TrendingUp}
-          variant="success"
-        />
-      </div>
-
-      {/* Agent Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {agents.map((agent) => (
-          <Card key={agent.id} className="border-l-4 border-primary/50">
-            <CardHeader>
-              <div className="flex items-center justify-between">
-      <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-lg bg-primary/10 flex items-center justify-center">
-                    <Bot className="h-6 w-6 text-primary" />
-                  </div>
-                  <div>
-                    <CardTitle className="text-lg">{agent.name}</CardTitle>
-                    <p className="text-sm text-muted-foreground">{agent.id}</p>
-                  </div>
+          {/* Agent Cards */}
+          {agents.length === 0 ? (
+            <Card>
+              <CardContent className="py-12 flex flex-col items-center justify-center text-center">
+                <div className="w-12 h-12 rounded-2xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center mb-3">
+                  <Bot className="h-6 w-6" />
                 </div>
-                <Badge variant={getStatusVariant(agent.status)}>
-                  {agent.status}
-                </Badge>
-              </div>
-            </CardHeader>
-            <CardContent>
-              <p className="text-sm text-muted-foreground mb-4">{agent.description}</p>
-              
-              <div className="space-y-2 mb-4">
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-muted-foreground">Last Run:</span>
-                  <span className="font-medium">{formatRelativeTime(agent.lastRun)}</span>
-                </div>
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-muted-foreground">Actions Today:</span>
-                  <span className="font-medium">{agent.actionsToday}</span>
-                </div>
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-muted-foreground">Success Rate:</span>
-                  <span className="font-medium">{agent.successRate}%</span>
-                </div>
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-muted-foreground">Avg Time:</span>
-                  <span className="font-medium">{agent.avgExecutionTime}</span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2">
-                {agent.status === 'active' ? (
-                  <>
-                    <Button 
-                      size="sm" 
-                      className="flex-1"
-                      onClick={() => handleRunAgent(agent.id)}
-                    >
-                      <Play className="h-4 w-4 mr-1" />
-                      Run Now
-                    </Button>
-                    <Button 
-                      variant="outline" 
-                      size="sm"
-                      onClick={() => handlePauseAgent(agent.id)}
-                    >
-                      <Pause className="h-4 w-4" />
-                    </Button>
-                  </>
-                ) : (
-                  <Button 
-                    size="sm" 
-                    className="flex-1"
-                    onClick={() => handleResumeAgent(agent.id)}
+                <p className="text-sm font-medium text-foreground">No AI agents registered yet</p>
+                <p className="text-xs text-muted-foreground mt-1 max-w-md">
+                  Configured automation workers for restock, dispatch, and monitoring appear here.
+                </p>
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+              {agents.map((agent) => {
+                const isBusy = workingAgentId === agent.id;
+                return (
+                  <Card
+                    key={agent.id}
+                    className="border-border/80 hover:border-primary/40 transition-colors flex flex-col justify-between"
                   >
-                    <Play className="h-4 w-4 mr-1" />
-                    Resume
-                  </Button>
-                )}
-                <Button variant="ghost" size="sm">
-                  <Settings className="h-4 w-4" />
-                </Button>
-              </div>
+                    <CardHeader className="pb-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-11 h-11 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0 text-primary">
+                            <Bot className="h-5 w-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <CardTitle className="text-base font-semibold truncate">
+                              {agent.name}
+                            </CardTitle>
+                            <p className="text-xs font-mono text-muted-foreground truncate">
+                              {agent.id}
+                            </p>
+                          </div>
+                        </div>
+                        <Badge variant={getStatusVariant(agent.status)} className="capitalize">
+                          {agent.status}
+                        </Badge>
+                      </div>
+                    </CardHeader>
+
+                    <CardContent className="space-y-4">
+                      <p className="text-xs text-muted-foreground line-clamp-2 min-h-[2rem]">
+                        {agent.description}
+                      </p>
+
+                      <div className="space-y-2 p-3 rounded-xl bg-muted/30 border border-border/60 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="text-muted-foreground">Last Run</span>
+                          <span className="font-medium text-foreground">
+                            {agent.lastRun ? formatRelativeTime(agent.lastRun) : 'Never'}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-muted-foreground">Actions Today</span>
+                          <span className="font-medium text-foreground">{agent.actionsToday}</span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-muted-foreground">Success Rate</span>
+                          <span className="font-medium text-foreground">{agent.successRate}%</span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-muted-foreground">Avg Execution</span>
+                          <span className="font-medium text-foreground">
+                            {agent.avgExecutionTime}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 pt-1">
+                        {agent.status === 'active' ? (
+                          <>
+                            <Button
+                              size="sm"
+                              className="flex-1 gap-1.5"
+                              onClick={() => handleRunAgent(agent.id)}
+                              disabled={isBusy}
+                            >
+                              {isBusy ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Play className="h-3.5 w-3.5" />
+                              )}
+                              Run Now
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handlePauseAgent(agent.id)}
+                              disabled={isBusy}
+                              aria-label={`Pause ${agent.name}`}
+                            >
+                              <Pause className="h-4 w-4" />
+                            </Button>
+                          </>
+                        ) : (
+                          <Button
+                            size="sm"
+                            className="flex-1 gap-1.5"
+                            onClick={() => handleResumeAgent(agent.id)}
+                            disabled={isBusy}
+                          >
+                            <Play className="h-3.5 w-3.5" />
+                            Resume
+                          </Button>
+                        )}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setSelectedAgent(agent)}
+                          aria-label={`Inspect ${agent.name}`}
+                        >
+                          <Settings className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </CardContent>
+                  </Card>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Agent Activity Log */}
+          <Card>
+            <CardHeader className="pb-3 border-b border-border/60">
+              <CardTitle className="text-base font-semibold">Recent Agent Activity</CardTitle>
+            </CardHeader>
+            <CardContent className="p-0">
+              {agentLogs.length === 0 ? (
+                <div className="py-12 flex flex-col items-center justify-center text-center px-6">
+                  <Activity className="h-8 w-8 text-muted-foreground mb-2 opacity-60" />
+                  <p className="text-sm font-medium text-foreground">No recent agent executions</p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Trigger an agent run above to capture telemetry and action logs.
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Agent</TableHead>
+                        <TableHead>Action</TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead>Timestamp</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {agentLogs.map((log) => (
+                        <TableRow key={log.id}>
+                          <TableCell className="font-medium text-foreground">{log.agent}</TableCell>
+                          <TableCell className="text-muted-foreground">{log.action}</TableCell>
+                          <TableCell>
+                            <Badge variant={log.status === 'success' ? 'success' : 'warning'}>
+                              {log.status === 'success' ? (
+                                <CheckCircle className="h-3 w-3 mr-1" />
+                              ) : (
+                                <AlertCircle className="h-3 w-3 mr-1" />
+                              )}
+                              {log.status}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground">
+                            {formatRelativeTime(log.timestamp)}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
             </CardContent>
           </Card>
-        ))}
-      </div>
+        </>
+      )}
 
-      {/* Agent Activity Log */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Recent Agent Activity</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Agent</TableHead>
-                <TableHead>Action</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Timestamp</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {agentLogs.map((log) => (
-                <TableRow key={log.id}>
-                  <TableCell className="font-medium">{log.agent}</TableCell>
-                  <TableCell>{log.action}</TableCell>
-                  <TableCell>
-                    <Badge variant={log.status === 'success' ? 'success' : 'warning'}>
-                      {log.status === 'success' ? (
-                        <CheckCircle className="h-3 w-3 mr-1" />
-                      ) : (
-                        <AlertCircle className="h-3 w-3 mr-1" />
-                      )}
-                      {log.status}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-muted-foreground">
-                    {formatRelativeTime(log.timestamp)}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
+      {/* Agent Inspection Modal */}
+      <Modal
+        isOpen={Boolean(selectedAgent)}
+        onClose={() => setSelectedAgent(null)}
+        title={selectedAgent?.name || 'Agent Profile'}
+        description={selectedAgent ? `Worker ID: ${selectedAgent.id}` : ''}
+        size="default"
+      >
+        {selectedAgent && (
+          <div className="space-y-4 text-sm">
+            <p className="text-muted-foreground">{selectedAgent.description}</p>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="p-3 rounded-lg bg-muted/40 border border-border/60">
+                <span className="text-xs text-muted-foreground">Type</span>
+                <p className="font-semibold text-foreground capitalize mt-0.5">
+                  {selectedAgent.type}
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-muted/40 border border-border/60">
+                <span className="text-xs text-muted-foreground">Status</span>
+                <div className="mt-1">
+                  <Badge variant={getStatusVariant(selectedAgent.status)} className="capitalize">
+                    {selectedAgent.status}
+                  </Badge>
+                </div>
+              </div>
+              <div className="p-3 rounded-lg bg-muted/40 border border-border/60">
+                <span className="text-xs text-muted-foreground">Actions Today</span>
+                <p className="font-semibold text-foreground mt-0.5">
+                  {selectedAgent.actionsToday}
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-muted/40 border border-border/60">
+                <span className="text-xs text-muted-foreground">Success Rate</span>
+                <p className="font-semibold text-foreground mt-0.5">
+                  {selectedAgent.successRate}%
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end pt-3 border-t border-border">
+              <Button variant="outline" onClick={() => setSelectedAgent(null)}>
+                Close
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Global Agent Policy Modal */}
+      <Modal
+        isOpen={showGlobalSettingsModal}
+        onClose={() => setShowGlobalSettingsModal(false)}
+        title="Global Agent Policy"
+        description="Orchestration safeguards for autonomous workspace agents."
+        size="default"
+      >
+        <div className="space-y-4 text-sm">
+          <div className="p-3.5 rounded-xl bg-muted/30 border border-border/60 flex items-center justify-between">
+            <div>
+              <p className="font-medium text-foreground">Tenant Isolation Enforcement</p>
+              <p className="text-xs text-muted-foreground">
+                Agents only read and act on the active company workspace.
+              </p>
+            </div>
+            <Badge variant="success">Enforced</Badge>
+          </div>
+          <div className="p-3.5 rounded-xl bg-muted/30 border border-border/60 flex items-center justify-between">
+            <div>
+              <p className="font-medium text-foreground">Execution Telemetry</p>
+              <p className="text-xs text-muted-foreground">
+                Audit logs record every run status and execution latency.
+              </p>
+            </div>
+            <Badge variant="primary">Active</Badge>
+          </div>
+          <div className="flex justify-end pt-3 border-t border-border">
+            <Button onClick={() => setShowGlobalSettingsModal(false)}>Done</Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 };

@@ -9,6 +9,7 @@ import {
   saveActiveReceivablesLedger,
   enrichReceivablesForUI,
 } from '../services/brightConnectionLedgerService.js';
+import { resolveRequestTenantId, tenantFilter } from '../utils/tenantScope.js';
 
 const pdfUpload = multer({
   storage: multer.memoryStorage(),
@@ -416,7 +417,8 @@ router.post('/bright/field-visits', (req, res) => {
  */
 router.get('/bright/receivables', async (req, res) => {
   try {
-    const raw = await loadActiveReceivablesLedger();
+    const tenantId = req.user ? resolveRequestTenantId(req) : null;
+    const raw = await loadActiveReceivablesLedger(tenantId, { allowEmptyForNewTenant: true });
     const enriched = enrichReceivablesForUI(raw);
     return res.status(200).json({ success: true, ...enriched });
   } catch (error) {
@@ -431,7 +433,7 @@ router.get('/bright/receivables', async (req, res) => {
 /**
  * POST /setu/bright/receivables/upload-pdf
  * Upload a Tally/BizAnalyst Receivable PDF from the UI, parse & validate it in pure Node.js,
- * persist to MongoDB + MDU JSON store, and return all enriched dealers.
+ * persist to MongoDB per tenant, and return all enriched dealers.
  */
 router.post('/bright/receivables/upload-pdf', (req, res) => {
   pdfUpload.single('file')(req, res, async (uploadErr) => {
@@ -442,6 +444,7 @@ router.post('/bright/receivables/upload-pdf', (req, res) => {
       return res.status(400).json({ success: false, error: 'missing_file', message: 'Please attach a PDF file in the "file" field.' });
     }
     try {
+      const tenantId = req.user ? resolveRequestTenantId(req) : null;
       const canonical = await parseReceivablePdfBuffer(
         req.file.buffer,
         req.file.originalname || 'Receivable.pdf'
@@ -453,7 +456,7 @@ router.post('/bright/receivables/upload-pdf', (req, res) => {
           message: 'No customer receivable tables were detected in this PDF.',
         });
       }
-      await saveActiveReceivablesLedger(canonical);
+      await saveActiveReceivablesLedger(canonical, tenantId);
       const enriched = enrichReceivablesForUI(canonical);
       return res.status(200).json({ success: true, ...enriched });
     } catch (error) {
@@ -957,7 +960,8 @@ router.get('/stores/summary', async (req, res) => {
   try {
     let dbStores = [];
     if (mongoose.connection.readyState === 1) {
-      const users = await User.find({ role: 'customer' }).lean();
+      const tFilter = req.user ? tenantFilter(req, { allowAllForSuperAdmin: true }) : {};
+      const users = await User.find({ role: 'customer', ...tFilter }).lean();
       for (const u of users) {
         const orderStats = await Order.aggregate([
           { $match: { customerId: u._id } },

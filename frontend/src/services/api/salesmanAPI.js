@@ -37,12 +37,18 @@ export const salesmanAPI = {
     apiClient.patch(
       `/api/salesman/visits/${encodeURIComponent(visitId)}/complete`
     ),
+  updateLiveLocation: ({ location, accuracyMeters = 10 }) =>
+    apiClient.post('/api/salesman/location', { location, accuracyMeters }),
+  updateDutyStatus: ({ onDuty, location, accuracyMeters = 10 }) =>
+    apiClient.patch('/api/salesman/duty', { onDuty, location, accuracyMeters }),
 
   // Admin Tracking endpoints
   adminGetSummary: () => apiClient.get('/api/admin/salesman/summary'),
   adminGetVisits: (params = {}) =>
     apiClient.get('/api/admin/salesman/visits', { params }),
   adminGetShops: () => apiClient.get('/api/admin/salesman/shops'),
+  adminUpdateSalesmanArea: (salesmanId, payload) =>
+    apiClient.put(`/api/admin/salesman/${encodeURIComponent(salesmanId)}/area`, payload),
   adminUpdateOrderNoteStatus: (visitId, noteId, payload) =>
     apiClient.patch(
       `/api/admin/salesman/visits/${encodeURIComponent(visitId)}/order-notes/${encodeURIComponent(noteId)}`,

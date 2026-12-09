@@ -3,6 +3,23 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import BrightConnectionLedger from '../models/BrightConnectionLedger.js';
+import { DEFAULT_TENANT_ID } from '../config/constants.js';
+
+const LEGACY_LEDGER_KEY = 'bright_connection_active_receivables';
+
+export function isLegacyDefaultTenant(tenantId) {
+  return (
+    !tenantId ||
+    tenantId === DEFAULT_TENANT_ID ||
+    tenantId === 'tenant_bright_connection' ||
+    tenantId === 'platform_superadmin'
+  );
+}
+
+export function getLedgerKeyForTenant(tenantId) {
+  if (isLegacyDefaultTenant(tenantId)) return LEGACY_LEDGER_KEY;
+  return `receivables_${String(tenantId).trim()}`;
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -37,46 +54,71 @@ export function resolveLocalityCoords(customerName, idx) {
   };
 }
 
-export async function loadActiveReceivablesLedger() {
+export async function loadActiveReceivablesLedger(tenantId = null, { allowEmptyForNewTenant = false } = {}) {
+  const key = getLedgerKeyForTenant(tenantId);
+
   if (mongoose.connection.readyState === 1) {
-    const doc = await BrightConnectionLedger.findOne({ key: 'bright_connection_active_receivables' }).lean();
+    const doc = await BrightConnectionLedger.findOne({ key }).lean();
     if (doc && Array.isArray(doc.customers) && doc.customers.length > 0) {
       return doc;
     }
   }
 
-  for (const candidate of [BUNDLED_RECEIVABLES_JSON, REPO_RECEIVABLES_JSON]) {
-    try {
-      const raw = JSON.parse(await fs.readFile(candidate, 'utf8'));
-      if (raw && Array.isArray(raw.customers) && raw.customers.length > 0) {
-        if (mongoose.connection.readyState === 1) {
-          await BrightConnectionLedger.findOneAndUpdate(
-            { key: 'bright_connection_active_receivables' },
-            { $set: { ...raw, key: 'bright_connection_active_receivables' } },
-            { upsert: true, new: true }
-          ).catch(() => {});
+  if (isLegacyDefaultTenant(tenantId)) {
+    for (const candidate of [BUNDLED_RECEIVABLES_JSON, REPO_RECEIVABLES_JSON]) {
+      try {
+        const raw = JSON.parse(await fs.readFile(candidate, 'utf8'));
+        if (raw && Array.isArray(raw.customers) && raw.customers.length > 0) {
+          if (mongoose.connection.readyState === 1) {
+            await BrightConnectionLedger.findOneAndUpdate(
+              { key },
+              { $set: { ...raw, key, tenant_id: tenantId || DEFAULT_TENANT_ID } },
+              { upsert: true, new: true }
+            ).catch(() => {});
+          }
+          return raw;
         }
-        return raw;
+      } catch {
+        // Try next fallback location
       }
-    } catch {
-      // Try next fallback location
     }
   }
 
-  throw new Error('Bright Connection receivable ledger is not available yet. Please upload a PDF.');
+  if (allowEmptyForNewTenant) {
+    return {
+      report_id: null,
+      tenant_id: tenantId || DEFAULT_TENANT_ID,
+      metadata: {},
+      total_customers: 0,
+      total_amount: 0,
+      customers: [],
+    };
+  }
+
+  throw new Error('No receivable PDF uploaded for this company yet. Please upload a PDF.');
 }
 
-export async function saveActiveReceivablesLedger(canonical) {
+export async function saveActiveReceivablesLedger(canonical, tenantId = null) {
+  const key = getLedgerKeyForTenant(tenantId);
+  const resolvedTenant = tenantId || canonical.tenant_id || DEFAULT_TENANT_ID;
+  const docPayload = {
+    ...canonical,
+    key,
+    tenant_id: resolvedTenant,
+  };
+
   if (mongoose.connection.readyState === 1) {
     await BrightConnectionLedger.findOneAndUpdate(
-      { key: 'bright_connection_active_receivables' },
-      { $set: { ...canonical, key: 'bright_connection_active_receivables' } },
+      { key },
+      { $set: docPayload },
       { upsert: true, new: true }
     );
   }
-  for (const target of [BUNDLED_RECEIVABLES_JSON, REPO_RECEIVABLES_JSON]) {
-    await fs.mkdir(path.dirname(target), { recursive: true }).catch(() => {});
-    await fs.writeFile(target, JSON.stringify(canonical, null, 2), 'utf8').catch(() => {});
+  if (isLegacyDefaultTenant(tenantId)) {
+    for (const target of [BUNDLED_RECEIVABLES_JSON, REPO_RECEIVABLES_JSON]) {
+      await fs.mkdir(path.dirname(target), { recursive: true }).catch(() => {});
+      await fs.writeFile(target, JSON.stringify(docPayload, null, 2), 'utf8').catch(() => {});
+    }
   }
 }
 

@@ -1,4 +1,5 @@
 export const USER_ROLES = {
+  SUPER_ADMIN: 'super_admin',
   ADMIN: 'admin',
   MANAGER: 'manager',
   SELLER: 'seller',
@@ -6,6 +7,8 @@ export const USER_ROLES = {
   FIELD_AGENT: 'field_agent',
   SALESMAN: 'salesman'
 };
+
+export const DEFAULT_TENANT_ID = 'tenant_sampada_001';
 
 export const ORDER_STATUS = {
   PLACED: 'PLACED',

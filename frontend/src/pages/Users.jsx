@@ -9,8 +9,6 @@ import {
   Shield,
   UserCheck,
   Mail,
-  AlertTriangle,
-  CheckCircle,
   Copy,
   Eye,
   EyeOff,
@@ -21,13 +19,14 @@ import {
   ChevronDown,
   X,
   Briefcase,
+  Building2,
+  MapPin,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import Card, { CardHeader, CardTitle, CardContent } from '../components/common/ui/Card';
 import Button from '../components/common/ui/Button';
 import Input from '../components/common/forms/Input';
 import Badge from '../components/common/ui/Badge';
-import Alert from '../components/common/ui/Alert';
 import {
   Table,
   TableHeader,
@@ -40,9 +39,13 @@ import { LoadingSpinner } from '../components/common/ui/Spinner';
 import { Modal, ModalFooter } from '../components/common/ui/Modal';
 import Select from '../components/common/forms/Select';
 import { userAPI } from '../services/api/userAPI';
+import { companyAPI } from '../services/api/companyAPI';
+import { salesmanAPI } from '../services/api/salesmanAPI';
+import SalesmanTerritoryPicker from '../components/salesman/SalesmanTerritoryPicker';
 import { useAuth } from '../context/MongoAuthContext';
 
 const ROLE_META = {
+  super_admin: { label: 'Super Admin', variant: 'info', avatarBg: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30' },
   admin: { label: 'Admin', variant: 'destructive', avatarBg: 'bg-rose-500/15 text-rose-400 border-rose-500/30' },
   manager: { label: 'Manager', variant: 'info', avatarBg: 'bg-blue-500/15 text-blue-400 border-blue-500/30' },
   salesman: { label: 'Salesman', variant: 'success', avatarBg: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' },
@@ -51,11 +54,10 @@ const ROLE_META = {
   customer: { label: 'Customer', variant: 'secondary', avatarBg: 'bg-slate-500/15 text-slate-300 border-slate-500/30' },
 };
 
-const ROLE_OPTIONS = [
+const BASE_ROLE_OPTIONS = [
   { value: 'salesman', label: 'Salesman (Field Sales & 500m Check-In)' },
-  { value: 'field_agent', label: 'Field Agent (Delivery & Storefront Proof)' },
   { value: 'manager', label: 'Manager (Operations & Reviews)' },
-  { value: 'admin', label: 'Admin (Full System Access)' },
+  { value: 'admin', label: 'Admin (Company Administrator)' },
   { value: 'seller', label: 'Seller (Shipping Partner)' },
   { value: 'customer', label: 'Customer (Portal User)' },
 ];
@@ -88,14 +90,15 @@ function generateTempPassword() {
 }
 
 export const Users = () => {
-  const { user: currentUser } = useAuth();
+  const { user: currentUser, isSuperAdmin } = useAuth();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [togglingId, setTogglingId] = useState(null);
-  const [error, setError] = useState(null);
-  const [success, setSuccess] = useState(null);
 
   const [users, setUsers] = useState([]);
+  const [companies, setCompanies] = useState([]);
+  const [myCompany, setMyCompany] = useState(null);
+  const [companyFilter, setCompanyFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -106,21 +109,62 @@ export const Users = () => {
   const [showEditModal, setShowEditModal] = useState(false);
   const [selectedUser, setSelectedUser] = useState(null);
   const [showPassword, setShowPassword] = useState(false);
+  const [availableAreas, setAvailableAreas] = useState([]);
 
   const [userForm, setUserForm] = useState({
     username: '',
     email: '',
     password: '',
     role: 'salesman',
+    tenant_id: '',
     isActive: true,
+    assignedAreas: [],
+    territoryLocation: { label: '', lat: '', lng: '', radiusKm: 5 },
   });
+
+  const roleOptions = useMemo(() => {
+    if (!isSuperAdmin) return BASE_ROLE_OPTIONS;
+    return [
+      { value: 'admin', label: 'Admin (Company Administrator)' },
+      { value: 'super_admin', label: 'Super Admin (Platform Owner)' },
+      ...BASE_ROLE_OPTIONS.filter((o) => o.value !== 'admin'),
+    ];
+  }, [isSuperAdmin]);
 
   const fetchUsers = useCallback(async (silent = false) => {
     try {
       if (!silent) setLoading(true);
-      setError(null);
 
-      const response = await userAPI.getUsers({ limit: 500 });
+      const [response, myCompRes, companiesRes, shopsRes] = await Promise.all([
+        userAPI.getUsers({ limit: 500 }),
+        companyAPI.getMyCompany().catch(() => null),
+        isSuperAdmin ? companyAPI.getCompanies().catch(() => null) : Promise.resolve(null),
+        salesmanAPI.adminGetShops().catch(() => null),
+      ]);
+
+      if (myCompRes?.data?.data?.company) {
+        setMyCompany(myCompRes.data.data.company);
+      }
+      if (companiesRes?.data?.data?.companies) {
+        setCompanies(companiesRes.data.data.companies);
+      }
+      if (Array.isArray(shopsRes?.data?.shops)) {
+        const areaMap = new Map();
+        for (const s of shopsRes.data.shops) {
+          const area = String(s.area || '').trim();
+          if (!area) continue;
+          const prev = areaMap.get(area) || {
+            area,
+            count: 0,
+            lat: s.geofence?.lat ?? '',
+            lng: s.geofence?.lng ?? '',
+          };
+          prev.count += 1;
+          areaMap.set(area, prev);
+        }
+        setAvailableAreas(Array.from(areaMap.values()).sort((a, b) => b.count - a.count));
+      }
+
       const payload = response.data?.data || {};
       const usersData = Array.isArray(payload.users)
         ? payload.users
@@ -134,6 +178,10 @@ export const Users = () => {
           username: u.name || u.username || u.email?.split('@')[0] || 'Unknown',
           email: u.email || '',
           role: u.role || 'customer',
+          tenant_id: u.tenant_id || '',
+          companyName: u.companyName || u.tenant_id || 'Workspace',
+          assignedAreas: Array.isArray(u.assignedAreas) ? u.assignedAreas : [],
+          territoryLocation: u.territoryLocation || null,
           status: u.isActive !== false ? 'active' : 'inactive',
           isActive: u.isActive !== false,
           lastLogin: u.lastLogin ? new Date(u.lastLogin) : null,
@@ -141,7 +189,7 @@ export const Users = () => {
         }))
       );
     } catch (err) {
-      setError(
+      toast.error(
         err.response?.data?.message ||
           err.response?.data?.detail ||
           err.message ||
@@ -150,7 +198,7 @@ export const Users = () => {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, []);
+  }, [isSuperAdmin]);
 
   useEffect(() => {
     fetchUsers();
@@ -161,18 +209,19 @@ export const Users = () => {
   // Reset to page 1 when filters change
   useEffect(() => {
     setPage(1);
-  }, [searchQuery, roleFilter, statusFilter, pageSize]);
+  }, [searchQuery, roleFilter, statusFilter, companyFilter, pageSize]);
 
   const metrics = useMemo(() => {
     const total = users.length;
     const active = users.filter((u) => u.isActive).length;
+    const superAdmins = users.filter((u) => u.role === 'super_admin').length;
     const admins = users.filter((u) => u.role === 'admin').length;
     const managers = users.filter((u) => u.role === 'manager').length;
     const salesmen = users.filter((u) => u.role === 'salesman').length;
     const fieldAgents = users.filter((u) => u.role === 'field_agent').length;
     const sellers = users.filter((u) => u.role === 'seller').length;
     const customers = users.filter((u) => u.role === 'customer').length;
-    return { total, active, admins, managers, salesmen, fieldAgents, sellers, customers };
+    return { total, active, superAdmins, admins, managers, salesmen, fieldAgents, sellers, customers };
   }, [users]);
 
   const filteredUsers = useMemo(() => {
@@ -182,12 +231,14 @@ export const Users = () => {
         !q ||
         u.username.toLowerCase().includes(q) ||
         u.email.toLowerCase().includes(q) ||
-        u.role.toLowerCase().includes(q);
+        u.role.toLowerCase().includes(q) ||
+        (u.companyName || '').toLowerCase().includes(q);
       const matchesRole = roleFilter === 'all' || u.role === roleFilter;
       const matchesStatus = statusFilter === 'all' || u.status === statusFilter;
-      return matchesSearch && matchesRole && matchesStatus;
+      const matchesCompany = companyFilter === 'all' || u.tenant_id === companyFilter;
+      return matchesSearch && matchesRole && matchesStatus && matchesCompany;
     });
-  }, [users, searchQuery, roleFilter, statusFilter]);
+  }, [users, searchQuery, roleFilter, statusFilter, companyFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filteredUsers.length / pageSize));
   const currentPage = Math.min(page, totalPages);
@@ -197,14 +248,21 @@ export const Users = () => {
   }, [filteredUsers, currentPage, pageSize]);
 
   const openAddModal = (defaultRole = 'manager') => {
-    setError(null);
     setShowPassword(false);
+    const activeOverride = localStorage.getItem('setu_active_tenant');
+    const defaultTenant =
+      (activeOverride && activeOverride !== 'all' ? activeOverride : '') ||
+      companies[0]?.tenant_id ||
+      '';
     setUserForm({
       username: '',
       email: '',
       password: '',
       role: defaultRole,
+      tenant_id: defaultTenant,
       isActive: true,
+      assignedAreas: [],
+      territoryLocation: { label: '', lat: '', lng: '', radiusKm: 5 },
     });
     setShowAddModal(true);
   };
@@ -212,32 +270,39 @@ export const Users = () => {
   const handleCreateUser = async (e) => {
     if (e) e.preventDefault();
     if (!userForm.username.trim()) {
-      setError('Full name is required.');
+      toast.error('Full name is required.');
       return;
     }
     if (!userForm.email.trim()) {
-      setError('Email address is required.');
+      toast.error('Email address is required.');
       return;
     }
     if (userForm.password.length < 6) {
-      setError('Password must be at least 6 characters.');
+      toast.error('Password must be at least 6 characters.');
       return;
     }
 
     try {
       setSaving(true);
-      setError(null);
       const payload = {
         name: userForm.username.trim(),
         email: userForm.email.trim(),
         password: userForm.password,
         role: userForm.role,
+        ...(isSuperAdmin && userForm.role !== 'super_admin' && userForm.tenant_id
+          ? { tenant_id: userForm.tenant_id }
+          : {}),
+        ...(userForm.role === 'salesman'
+          ? {
+              assignedAreas: userForm.assignedAreas,
+              territoryLocation: userForm.territoryLocation,
+            }
+          : {}),
       };
       await userAPI.createUser(payload);
 
       const roleLabel = ROLE_META[payload.role]?.label || payload.role;
-      setSuccess(`${roleLabel} "${payload.name}" (${payload.email}) created successfully.`);
-      toast.success(`${roleLabel} account created!`);
+      toast.success(`${roleLabel} "${payload.name}" (${payload.email}) created!`);
       setShowAddModal(false);
       await fetchUsers(true);
     } catch (err) {
@@ -246,7 +311,6 @@ export const Users = () => {
         err.response?.data?.errors?.[0]?.message ||
         err.message ||
         'Failed to create user';
-      setError(msg);
       toast.error(msg);
     } finally {
       setSaving(false);
@@ -254,7 +318,6 @@ export const Users = () => {
   };
 
   const handleEditUser = (user) => {
-    setError(null);
     setShowPassword(false);
     setSelectedUser(user);
     setUserForm({
@@ -262,7 +325,10 @@ export const Users = () => {
       email: user.email,
       password: '',
       role: { operator: 'manager', user: 'customer' }[user.role] || user.role,
+      tenant_id: user.tenant_id || '',
       isActive: user.isActive,
+      assignedAreas: Array.isArray(user.assignedAreas) ? user.assignedAreas : [],
+      territoryLocation: user.territoryLocation || { label: '', lat: '', lng: '', radiusKm: 5 },
     });
     setShowEditModal(true);
   };
@@ -271,22 +337,29 @@ export const Users = () => {
     if (e) e.preventDefault();
     if (!selectedUser) return;
     if (userForm.password && userForm.password.length < 6) {
-      setError('New password must be at least 6 characters.');
+      toast.error('New password must be at least 6 characters.');
       return;
     }
     try {
       setSaving(true);
-      setError(null);
       const payload = {
         ...(userForm.username.trim() && { name: userForm.username.trim() }),
         ...(userForm.email.trim() && { email: userForm.email.trim() }),
         ...(userForm.password && { password: userForm.password }),
         ...(userForm.role && { role: userForm.role }),
+        ...(isSuperAdmin && userForm.role !== 'super_admin' && userForm.tenant_id
+          ? { tenant_id: userForm.tenant_id }
+          : {}),
+        ...(userForm.role === 'salesman'
+          ? {
+              assignedAreas: userForm.assignedAreas,
+              territoryLocation: userForm.territoryLocation,
+            }
+          : {}),
         isActive: userForm.isActive,
       };
       await userAPI.updateUser(selectedUser.id, payload);
-      toast.success('User updated successfully');
-      setSuccess(`Updated "${payload.name || selectedUser.username}" successfully.`);
+      toast.success(`Updated "${payload.name || selectedUser.username}" successfully!`);
       setShowEditModal(false);
       setSelectedUser(null);
       await fetchUsers(true);
@@ -296,7 +369,6 @@ export const Users = () => {
         err.response?.data?.errors?.[0]?.message ||
         err.message ||
         'Failed to update user';
-      setError(msg);
       toast.error(msg);
     } finally {
       setSaving(false);
@@ -333,12 +405,10 @@ export const Users = () => {
     try {
       setSaving(true);
       await userAPI.deleteUser(targetUser.id);
-      toast.success('User deleted');
-      setSuccess(`Deleted user "${targetUser.username}".`);
+      toast.success(`Deleted user "${targetUser.username}"`);
       await fetchUsers(true);
     } catch (err) {
       const msg = err.response?.data?.message || err.message || 'Failed to delete user';
-      setError(msg);
       toast.error(msg);
     } finally {
       setSaving(false);
@@ -356,26 +426,39 @@ export const Users = () => {
 
   const roleTabs = [
     { id: 'all', label: 'All', count: metrics.total },
+    ...(isSuperAdmin
+      ? [{ id: 'super_admin', label: 'Super Admin', count: metrics.superAdmins }]
+      : []),
     { id: 'salesman', label: 'Salesman', count: metrics.salesmen },
-    { id: 'field_agent', label: 'Field Agent', count: metrics.fieldAgents },
     { id: 'admin', label: 'Admin', count: metrics.admins },
     { id: 'manager', label: 'Manager', count: metrics.managers },
     { id: 'seller', label: 'Seller', count: metrics.sellers },
     { id: 'customer', label: 'Customer', count: metrics.customers },
   ];
 
-  const hasActiveFilters = searchQuery || roleFilter !== 'all' || statusFilter !== 'all';
+  const hasActiveFilters =
+    searchQuery || roleFilter !== 'all' || statusFilter !== 'all' || companyFilter !== 'all';
 
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-heading font-bold tracking-tight">
-            User Management
-          </h1>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl sm:text-3xl font-heading font-bold tracking-tight">
+              User Management
+            </h1>
+            {myCompany?.name && (
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
+                <Building2 className="h-3.5 w-3.5" />
+                {myCompany.name}
+              </span>
+            )}
+          </div>
           <p className="text-sm text-muted-foreground mt-1">
-            Manage system users, roles, and portal access
+            {isSuperAdmin
+              ? 'Manage users and Company Admins across all workspaces'
+              : 'Manage users, roles, and portal access within your company only'}
           </p>
         </div>
 
@@ -384,26 +467,12 @@ export const Users = () => {
             <RefreshCw className={`h-4 w-4 mr-1.5 ${loading ? 'animate-spin' : ''}`} />
             Refresh
           </Button>
-          <Button size="sm" onClick={() => openAddModal('manager')}>
+          <Button size="sm" onClick={() => openAddModal(isSuperAdmin ? 'admin' : 'manager')}>
             <Plus className="h-4 w-4 mr-1.5" />
             Add User
           </Button>
         </div>
       </div>
-
-      {/* Inline Feedback Banners */}
-      {error && (
-        <Alert variant="destructive" onClose={() => setError(null)}>
-          <AlertTriangle className="h-4 w-4 mr-2" />
-          {error}
-        </Alert>
-      )}
-      {success && (
-        <Alert variant="success" onClose={() => setSuccess(null)}>
-          <CheckCircle className="h-4 w-4 mr-2" />
-          {success}
-        </Alert>
-      )}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -449,13 +518,13 @@ export const Users = () => {
           <CardContent className="p-5 flex items-center justify-between gap-3">
             <div>
               <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                Sales & Field Team
+                Sales Team
               </p>
               <p className="text-3xl font-bold font-heading mt-1.5">
-                {metrics.salesmen + metrics.fieldAgents}
+                {metrics.salesmen}
               </p>
               <p className="text-xs text-muted-foreground mt-1">
-                {metrics.salesmen} salesmen • {metrics.fieldAgents} field agents
+                Active field salesmen
               </p>
             </div>
             <div className="w-11 h-11 rounded-xl bg-amber-500/15 border border-amber-500/25 flex items-center justify-center text-amber-500 flex-shrink-0">
@@ -539,6 +608,24 @@ export const Users = () => {
               )}
             </div>
 
+            {isSuperAdmin && companies.length > 0 && (
+              <div className="relative sm:w-52">
+                <select
+                  value={companyFilter}
+                  onChange={(e) => setCompanyFilter(e.target.value)}
+                  className="w-full h-10 appearance-none pl-3.5 pr-9 rounded-lg border border-input bg-background text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring cursor-pointer"
+                >
+                  <option value="all">All Companies</option>
+                  {companies.map((c) => (
+                    <option key={c.tenant_id} value={c.tenant_id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="h-4 w-4 text-muted-foreground absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
+            )}
+
             <div className="relative sm:w-44">
               <select
                 value={statusFilter}
@@ -560,6 +647,7 @@ export const Users = () => {
                   setSearchQuery('');
                   setRoleFilter('all');
                   setStatusFilter('all');
+                  setCompanyFilter('all');
                 }}
                 className="h-10 text-xs"
               >
@@ -613,6 +701,7 @@ export const Users = () => {
                   <TableRow className="bg-muted/30">
                     <TableHead className="pl-5">User</TableHead>
                     <TableHead>Email</TableHead>
+                    {isSuperAdmin && <TableHead>Company</TableHead>}
                     <TableHead>Role</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead className="whitespace-nowrap">Last Login</TableHead>
@@ -671,8 +760,29 @@ export const Users = () => {
                           </div>
                         </TableCell>
 
+                        {isSuperAdmin && (
+                          <TableCell className="whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1 text-xs font-medium text-foreground/90 bg-muted/50 px-2 py-0.5 rounded-md border border-border/60">
+                              <Building2 className="h-3 w-3 text-blue-500" />
+                              {u.companyName}
+                            </span>
+                          </TableCell>
+                        )}
+
                         <TableCell className="whitespace-nowrap">
-                          <Badge variant={meta.variant}>{meta.label}</Badge>
+                          <div className="flex flex-col items-start gap-1">
+                            <Badge variant={meta.variant}>{meta.label}</Badge>
+                            {u.role === 'salesman' && (u.assignedAreas?.length > 0 || u.territoryLocation?.label) && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-500">
+                                <MapPin className="h-3 w-3 shrink-0" />
+                                <span className="truncate max-w-[150px]">
+                                  {u.assignedAreas?.length > 0
+                                    ? u.assignedAreas.join(', ')
+                                    : u.territoryLocation.label}
+                                </span>
+                              </span>
+                            )}
+                          </div>
                         </TableCell>
 
                         <TableCell className="whitespace-nowrap">
@@ -802,10 +912,11 @@ export const Users = () => {
       <Modal
         isOpen={showAddModal}
         title="Create User Account"
-        description="Assign login credentials and portal role"
+        description="Assign login credentials, role, and territory"
+        size={userForm.role === 'salesman' ? 'lg' : 'default'}
         onClose={() => setShowAddModal(false)}
       >
-        <form onSubmit={handleCreateUser} className="space-y-4">
+        <form onSubmit={handleCreateUser} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
           <Input
             label="Full Name"
             value={userForm.username}
@@ -861,8 +972,32 @@ export const Users = () => {
             label="Role"
             value={userForm.role}
             onChange={(e) => setUserForm({ ...userForm, role: e.target.value })}
-            options={ROLE_OPTIONS}
+            options={roleOptions}
           />
+
+          {isSuperAdmin && userForm.role !== 'super_admin' && companies.length > 0 && (
+            <Select
+              label="Company Workspace"
+              value={userForm.tenant_id}
+              onChange={(e) => setUserForm({ ...userForm, tenant_id: e.target.value })}
+              options={companies.map((c) => ({
+                value: c.tenant_id,
+                label: `${c.name} (${c.code})`,
+              }))}
+            />
+          )}
+
+          {userForm.role === 'salesman' && (
+            <SalesmanTerritoryPicker
+              compact
+              assignedAreas={userForm.assignedAreas}
+              territoryLocation={userForm.territoryLocation}
+              availableAreas={availableAreas}
+              onChange={({ assignedAreas, territoryLocation }) =>
+                setUserForm((prev) => ({ ...prev, assignedAreas, territoryLocation }))
+              }
+            />
+          )}
 
           <ModalFooter>
             <Button
@@ -884,12 +1019,13 @@ export const Users = () => {
         isOpen={showEditModal}
         title="Edit User Account"
         description={selectedUser ? `Updating ${selectedUser.email}` : ''}
+        size={userForm.role === 'salesman' ? 'lg' : 'default'}
         onClose={() => {
           setShowEditModal(false);
           setSelectedUser(null);
         }}
       >
-        <form onSubmit={handleUpdateUser} className="space-y-4">
+        <form onSubmit={handleUpdateUser} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
           <Input
             label="Full Name"
             value={userForm.username}
@@ -932,8 +1068,32 @@ export const Users = () => {
             label="Role"
             value={userForm.role}
             onChange={(e) => setUserForm({ ...userForm, role: e.target.value })}
-            options={ROLE_OPTIONS}
+            options={roleOptions}
           />
+
+          {isSuperAdmin && userForm.role !== 'super_admin' && companies.length > 0 && (
+            <Select
+              label="Company Workspace"
+              value={userForm.tenant_id}
+              onChange={(e) => setUserForm({ ...userForm, tenant_id: e.target.value })}
+              options={companies.map((c) => ({
+                value: c.tenant_id,
+                label: `${c.name} (${c.code})`,
+              }))}
+            />
+          )}
+
+          {userForm.role === 'salesman' && (
+            <SalesmanTerritoryPicker
+              compact
+              assignedAreas={userForm.assignedAreas}
+              territoryLocation={userForm.territoryLocation}
+              availableAreas={availableAreas}
+              onChange={({ assignedAreas, territoryLocation }) =>
+                setUserForm((prev) => ({ ...prev, assignedAreas, territoryLocation }))
+              }
+            />
+          )}
 
           <label className="flex items-center justify-between p-3 rounded-lg border border-border bg-muted/20 cursor-pointer">
             <div>

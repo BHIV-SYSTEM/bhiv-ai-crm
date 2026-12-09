@@ -1,25 +1,56 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { 
-  Package, Plus, Search, Edit2, Upload, 
-  Image as ImageIcon, Grid, List, ClipboardList, 
-  RefreshCw, AlertCircle, CheckCircle2, X, Wifi, WifiOff
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import toast from 'react-hot-toast';
+import {
+  Package,
+  Plus,
+  Search,
+  Edit2,
+  Trash2,
+  Grid,
+  List,
+  ClipboardList,
+  RefreshCw,
+  CheckCircle2,
+  AlertTriangle,
+  XCircle,
+  ChevronDown,
+  Tag,
+  Building2,
 } from 'lucide-react';
-import Card, { CardHeader, CardTitle, CardContent } from '../components/common/ui/Card';
-import MetricCard from '../components/common/charts/MetricCard';
-import Button from '../components/common/ui/Button';
-import Input from '../components/common/forms/Input';
-import Badge from '../components/common/ui/Badge';
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../components/common/ui/Table';
-import { LoadingSpinner } from '../components/common/ui/Spinner';
-import { Modal, ModalFooter } from '../components/common/ui/Modal';
-import Alert from '../components/common/ui/Alert';
-import { productAPI } from '../services/api/productAPI';
-import { formatDate } from '@/utils/dateUtils';
+import Card, { CardHeader, CardTitle, CardContent } from '@/components/common/ui/Card';
+import MetricCard from '@/components/common/charts/MetricCard';
+import Button from '@/components/common/ui/Button';
+import Input from '@/components/common/forms/Input';
+import Badge from '@/components/common/ui/Badge';
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableRow,
+  TableHead,
+  TableCell,
+} from '@/components/common/ui/Table';
+import { Modal } from '@/components/common/ui/Modal';
+import { productAPI } from '@/services/api/productAPI';
+import apiClient from '@/services/api/baseAPI';
+import { cn } from '@/utils/helpers';
 
-// Real-time update interval (5 seconds)
-const POLL_INTERVAL = 5000;
-const RETRY_DELAY = 3000;
-const MAX_RETRIES = 3;
+const POLL_INTERVAL = 15000;
+
+const DEFAULT_CATEGORIES = [
+  'Electronics',
+  'Grains',
+  'Oils',
+  'Spices',
+  'Beverages',
+  'Pulses',
+  'Condiments',
+  'Sweeteners',
+  'Hardware & Tools',
+  'Other',
+];
+
+const UNIT_OPTIONS = ['pieces', 'boxes', 'kg', 'liters', 'packs', 'cartons', 'units'];
 
 const DEFAULT_PRODUCT_IMAGES = {
   coffee: 'https://images.unsplash.com/photo-1559056199-641a0ac8b55e?w=400&auto=format&fit=crop&q=80',
@@ -28,14 +59,32 @@ const DEFAULT_PRODUCT_IMAGES = {
   groceries: 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=400&auto=format&fit=crop&q=80',
   tools: 'https://images.unsplash.com/photo-1530124566582-a618bc2615dc?w=400&auto=format&fit=crop&q=80',
   electrical: 'https://images.unsplash.com/photo-1555680202-c86f0e12f086?w=400&auto=format&fit=crop&q=80',
-  default: 'https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?w=400&auto=format&fit=crop&q=80'
+  default: 'https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?w=400&auto=format&fit=crop&q=80',
+};
+
+const INITIAL_FORM_DATA = {
+  sku: '',
+  name: '',
+  category: '',
+  description: '',
+  costPrice: '',
+  sellingPrice: '',
+  stockQuantity: 50,
+  minThreshold: 10,
+  unit: 'pieces',
+  supplierName: '',
+  isActive: true,
 };
 
 const getProductImage = (product) => {
   if (product?.image && !product.image.includes('placeholder') && !product.image.includes('via.')) {
     return product.image;
   }
-  if (product?.primary_image_url && !product.primary_image_url.includes('placeholder') && !product.primary_image_url.includes('via.')) {
+  if (
+    product?.primary_image_url &&
+    !product.primary_image_url.includes('placeholder') &&
+    !product.primary_image_url.includes('via.')
+  ) {
     return product.primary_image_url;
   }
 
@@ -45,7 +94,9 @@ const getProductImage = (product) => {
   if (name.includes('coffee') || category.includes('coffee')) return DEFAULT_PRODUCT_IMAGES.coffee;
   if (name.includes('tea') || category.includes('tea')) return DEFAULT_PRODUCT_IMAGES.tea;
   if (name.includes('sugar') || category.includes('sugar')) return DEFAULT_PRODUCT_IMAGES.sugar;
-  if (name.includes('tool') || category.includes('tool') || category.includes('hardware')) return DEFAULT_PRODUCT_IMAGES.tools;
+  if (name.includes('tool') || category.includes('tool') || category.includes('hardware')) {
+    return DEFAULT_PRODUCT_IMAGES.tools;
+  }
   if (name.includes('electr') || category.includes('electr')) return DEFAULT_PRODUCT_IMAGES.electrical;
   if (name.includes('groc') || category.includes('groc')) return DEFAULT_PRODUCT_IMAGES.groceries;
 
@@ -53,1096 +104,1025 @@ const getProductImage = (product) => {
 };
 
 const getProductStatus = (product) => {
-  if (product?.status && product.status !== 'Unknown') return product.status.replace(/_/g, ' ');
   if (product?.isActive === false) return 'Inactive';
-  const qty = product?.stockQuantity ?? product?.CurrentStock ?? 0;
-  const threshold = product?.minThreshold ?? 10;
-  if (qty === 0) return 'Out of Stock';
+  const qty = Number(product?.stockQuantity ?? product?.CurrentStock ?? 0);
+  const threshold = Number(product?.minThreshold ?? 10);
+  if (qty <= 0) return 'Out of Stock';
   if (qty < threshold) return 'Low Stock';
   return 'In Stock';
 };
 
-const getStatusVariant = (statusStr) => {
-  const s = String(statusStr || '').toLowerCase();
-  if (s.includes('out') || s.includes('inactive')) return 'destructive';
+const getStatusVariant = (statusLabel) => {
+  const s = String(statusLabel || '').toLowerCase();
+  if (s.includes('out')) return 'destructive';
+  if (s.includes('inactive')) return 'secondary';
   if (s.includes('low')) return 'warning';
   return 'success';
 };
 
+const formatINR = (value) => {
+  const num = Number(value) || 0;
+  return new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: num % 1 === 0 ? 0 : 2,
+  }).format(num);
+};
+
+const ProductFormFields = ({
+  data,
+  setData,
+  categories,
+  suppliers,
+  isEdit = false,
+}) => (
+  <div className="space-y-4">
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <Input
+        label="SKU / Product Code *"
+        placeholder="e.g., PROD-001"
+        value={data.sku}
+        onChange={(e) => setData({ ...data, sku: e.target.value.toUpperCase() })}
+        disabled={isEdit}
+        required
+      />
+      <Input
+        label="Product Name *"
+        placeholder="e.g., Premium Arabica Roast 500g"
+        value={data.name}
+        onChange={(e) => setData({ ...data, name: e.target.value })}
+        required
+      />
+
+      <div className="w-full">
+        <label className="block text-sm font-medium mb-2 text-foreground">Category *</label>
+        <input
+          type="text"
+          list="product-category-options"
+          placeholder="Select or type category..."
+          value={data.category}
+          onChange={(e) => setData({ ...data, category: e.target.value })}
+          required
+          className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+        <datalist id="product-category-options">
+          {categories.map((cat) => (
+            <option key={cat} value={cat} />
+          ))}
+        </datalist>
+      </div>
+
+      <div className="w-full">
+        <label className="block text-sm font-medium mb-2 text-foreground">Unit</label>
+        <div className="relative">
+          <select
+            value={data.unit}
+            onChange={(e) => setData({ ...data, unit: e.target.value })}
+            className="flex h-10 w-full rounded-lg border border-input bg-background pl-3 pr-9 py-2 text-sm text-foreground appearance-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {UNIT_OPTIONS.map((unit) => (
+              <option key={unit} value={unit}>
+                {unit.charAt(0).toUpperCase() + unit.slice(1)}
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="h-4 w-4 text-muted-foreground absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+        </div>
+      </div>
+
+      <Input
+        label="Selling Price (INR) *"
+        type="number"
+        min={0}
+        step="0.01"
+        placeholder="0.00"
+        value={data.sellingPrice}
+        onChange={(e) => setData({ ...data, sellingPrice: e.target.value })}
+        required
+      />
+      <Input
+        label="Cost Price (INR)"
+        type="number"
+        min={0}
+        step="0.01"
+        placeholder="Defaults to selling price if empty"
+        value={data.costPrice}
+        onChange={(e) => setData({ ...data, costPrice: e.target.value })}
+      />
+
+      <Input
+        label="Stock Quantity *"
+        type="number"
+        min={0}
+        placeholder="50"
+        value={data.stockQuantity}
+        onChange={(e) => setData({ ...data, stockQuantity: e.target.value })}
+        required
+      />
+      <Input
+        label="Low Stock Threshold"
+        type="number"
+        min={0}
+        placeholder="10"
+        value={data.minThreshold}
+        onChange={(e) => setData({ ...data, minThreshold: e.target.value })}
+      />
+    </div>
+
+    <div className="w-full">
+      <label className="block text-sm font-medium mb-2 text-foreground">
+        Supplier (Optional)
+      </label>
+      <input
+        type="text"
+        list="product-supplier-options"
+        placeholder="Pick a registered supplier or type supplier name..."
+        value={data.supplierName}
+        onChange={(e) => setData({ ...data, supplierName: e.target.value })}
+        className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      />
+      <datalist id="product-supplier-options">
+        {suppliers.map((s) => (
+          <option key={s.id || s._id || s.name} value={s.name} />
+        ))}
+      </datalist>
+    </div>
+
+    <div>
+      <label className="block text-sm font-medium mb-2 text-foreground">Description</label>
+      <textarea
+        placeholder="Short specification, packaging details, or SKU notes..."
+        value={data.description}
+        onChange={(e) => setData({ ...data, description: e.target.value })}
+        rows={3}
+        className="flex min-h-[76px] w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      />
+    </div>
+
+    <label className="inline-flex items-center gap-2.5 cursor-pointer select-none pt-1">
+      <input
+        type="checkbox"
+        checked={data.isActive}
+        onChange={(e) => setData({ ...data, isActive: e.target.checked })}
+        className="w-4 h-4 rounded border-input accent-primary"
+      />
+      <span className="text-sm font-medium text-foreground">
+        Active in catalog
+      </span>
+    </label>
+  </div>
+);
+
 export const Products = () => {
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
   const [products, setProducts] = useState([]);
+  const [suppliers, setSuppliers] = useState([]);
   const [metrics, setMetrics] = useState({
     totalProducts: 0,
     inStock: 0,
     lowStock: 0,
     outOfStock: 0,
   });
-  const [categories, setCategories] = useState([]);
+
   const [activeTab, setActiveTab] = useState('catalog');
   const [viewMode, setViewMode] = useState('grid');
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [showEditModal, setShowEditModal] = useState(false);
-  const [showImageModal, setShowImageModal] = useState(false);
-  const [selectedProduct, setSelectedProduct] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
-  const [error, setError] = useState(null);
-  const [success, setSuccess] = useState(null);
+  const [statusFilter, setStatusFilter] = useState('all');
+
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [selectedProduct, setSelectedProduct] = useState(null);
+  const [productToDelete, setProductToDelete] = useState(null);
+  const [formData, setFormData] = useState(INITIAL_FORM_DATA);
+
   const [isConnected, setIsConnected] = useState(true);
   const [lastUpdate, setLastUpdate] = useState(null);
-  const [isPolling, setIsPolling] = useState(false);
-  
-  // Form state
-  const [formData, setFormData] = useState({
-    product_id: '',
-    name: '',
-    category: '',
-    description: '',
-    unit_price: '',
-    supplier_id: '',
-    reorder_point: 10,
-    max_stock: 100,
-    weight_kg: 0,
-    dimensions: '',
-  });
-  
-  const [imageFile, setImageFile] = useState(null);
-  const [imagePreview, setImagePreview] = useState(null);
-  
-  const pollIntervalRef = useRef(null);
-  const retryCountRef = useRef(0);
   const isMountedRef = useRef(true);
 
-  // Fetch products from API
-  const fetchProducts = useCallback(async (showLoading = true, bustCache = false) => {
-    if (showLoading) setLoading(true);
-    setError(null);
-    
+  const fetchCatalogData = useCallback(async ({ showSpinner = false, manual = false } = {}) => {
+    if (showSpinner) setLoading(true);
+    if (manual) setRefreshing(true);
+
     try {
-      const params = {
-        limit: 1000,
-        ...(categoryFilter !== 'all' && { category: categoryFilter }),
-        ...(searchQuery && { search: searchQuery }),
-        // Only filter by isActive in catalog view, show all products in manage view
-        ...(activeTab === 'catalog' && { isActive: 'true' }),
-        bustCache, // Force fresh data when needed
-      };
-      
-      const response = await productAPI.getProducts(params);
-      const data = response.data;
-      
-      if (isMountedRef.current) {
-        setProducts(data?.data?.products || []);
-        setLastUpdate(new Date());
+      const [productsRes, suppliersRes] = await Promise.allSettled([
+        productAPI.getProducts({ limit: 1000, bustCache: true }),
+        apiClient.get('/api/suppliers'),
+      ]);
+
+      if (!isMountedRef.current) return;
+
+      if (productsRes.status === 'fulfilled') {
+        const list = productsRes.value?.data?.data?.products || [];
+        setProducts(list);
         setIsConnected(true);
-        retryCountRef.current = 0;
-      }
-    } catch (err) {
-      console.error('Error fetching products:', err);
-      if (isMountedRef.current) {
-        // Handle 401 errors gracefully - don't logout, just show error
-        if (err.response?.status === 401) {
-          setError('Authentication required. Please ensure you are logged in.');
-          // Don't set isConnected to false for auth errors - might be temporary
-        } else {
-          setError(err.response?.data?.detail || err.message || 'Failed to load products');
-          setIsConnected(false);
-          retryCountRef.current += 1;
-          
-          // Retry logic (only for non-auth errors)
-          if (retryCountRef.current < MAX_RETRIES) {
-            setTimeout(() => {
-              if (isMountedRef.current) {
-                fetchProducts(false);
-              }
-            }, RETRY_DELAY);
+        setLastUpdate(new Date());
+
+        let inStock = 0;
+        let lowStock = 0;
+        let outOfStock = 0;
+        list.forEach((p) => {
+          const qty = Number(p.stockQuantity ?? 0);
+          const threshold = Number(p.minThreshold ?? 10);
+          if (qty <= 0) {
+            outOfStock += 1;
+          } else if (qty < threshold) {
+            lowStock += 1;
+          } else {
+            inStock += 1;
           }
+        });
+        setMetrics({
+          totalProducts: list.length,
+          inStock,
+          lowStock,
+          outOfStock,
+        });
+      } else {
+        setIsConnected(false);
+        if (manual || showSpinner) {
+          toast.error(
+            productsRes.reason?.response?.data?.message ||
+              productsRes.reason?.message ||
+              'Failed to load products'
+          );
         }
+      }
+
+      if (suppliersRes.status === 'fulfilled') {
+        const supplierList = suppliersRes.value?.data?.data?.suppliers || [];
+        setSuppliers(supplierList);
+      }
+
+      if (manual && productsRes.status === 'fulfilled') {
+        toast.success('Product catalog synced');
       }
     } finally {
-      if (isMountedRef.current && showLoading) {
+      if (isMountedRef.current) {
         setLoading(false);
+        setRefreshing(false);
       }
-    }
-  }, [categoryFilter, searchQuery, activeTab]); // Add activeTab to refetch when switching tabs
-
-  // Fetch metrics
-  const fetchMetrics = useCallback(async (bustCache = false) => {
-    try {
-      const response = await productAPI.getStats(bustCache);
-      const data = response.data;
-      if (isMountedRef.current) {
-        setMetrics({
-          totalProducts: data?.data?.totalProducts || 0,
-          inStock: Math.max(
-            0,
-            (data?.data?.totalProducts || 0) - (data?.data?.outOfStock || 0)
-          ),
-          lowStock: data?.data?.lowStockProducts || 0,
-          outOfStock: data?.data?.outOfStock || 0,
-        });
-      }
-    } catch (err) {
-      console.error('Error fetching metrics:', err);
     }
   }, []);
 
-  // Fetch categories
-  const fetchCategories = useCallback(async () => {
-    try {
-      const response = await productAPI.getCategories();
-      const data = response.data;
-      if (isMountedRef.current) {
-        setCategories(data.categories || []);
-      }
-    } catch (err) {
-      console.error('Error fetching categories:', err);
-    }
-  }, []);
-
-  // Real-time polling
   useEffect(() => {
     isMountedRef.current = true;
-    
-    // Initial fetch
-    fetchProducts();
-    fetchMetrics();
-    fetchCategories();
-    
-    // Set up polling
-    setIsPolling(true);
-    pollIntervalRef.current = setInterval(() => {
+    fetchCatalogData({ showSpinner: true });
+
+    const interval = setInterval(() => {
       if (isMountedRef.current) {
-        fetchProducts(false);
-        fetchMetrics();
+        fetchCatalogData({ showSpinner: false });
       }
     }, POLL_INTERVAL);
-    
+
     return () => {
       isMountedRef.current = false;
-      if (pollIntervalRef.current) {
-        clearInterval(pollIntervalRef.current);
-      }
+      clearInterval(interval);
     };
-  }, [fetchProducts, fetchMetrics, fetchCategories]);
+  }, [fetchCatalogData]);
 
-  // Refetch products when switching between tabs (catalog shows active only, manage shows all)
-  useEffect(() => {
-    fetchProducts(true, true); // Bust cache when switching tabs
-  }, [activeTab]);
+  const categories = useMemo(() => {
+    const existing = Array.from(new Set(products.map((p) => p.category).filter(Boolean)));
+    if (existing.length === 0) return DEFAULT_CATEGORIES;
+    return Array.from(new Set([...existing, ...DEFAULT_CATEGORIES]));
+  }, [products]);
 
-  // Manual refresh
-  const handleRefresh = () => {
-    fetchProducts();
-    fetchMetrics();
-    fetchCategories();
+  const filterCategories = useMemo(
+    () => Array.from(new Set(products.map((p) => p.category).filter(Boolean))),
+    [products]
+  );
+
+  const openAddModal = () => {
+    setFormData(INITIAL_FORM_DATA);
+    setShowAddModal(true);
   };
 
-  // Create product
-  const handleCreateProduct = async (e) => {
-    e.preventDefault();
-    setError(null);
-    setSuccess(null);
-    
-    try {
-      // Map frontend fields to MongoDB backend schema
-      const productData = {
-        sku: formData.product_id.toUpperCase().trim(),
-        name: formData.name.trim(),
-        category: formData.category,
-        description: formData.description.trim() || '',
-        costPrice: parseFloat(formData.unit_price) || 0,
-        sellingPrice: parseFloat(formData.unit_price) || 0,
-        stockQuantity: parseInt(formData.max_stock) || 0,
-        minThreshold: parseInt(formData.reorder_point) || 10,
-        unit: 'pieces',
-        isActive: true,
-      };
-      
-      await productAPI.createProduct(productData);
-      
-      // Upload image if provided
-      if (imageFile && formData.product_id) {
-        try {
-          await productAPI.uploadPrimaryImage(formData.product_id.toUpperCase().trim(), imageFile);
-        } catch (imgErr) {
-          console.warn('Image upload failed:', imgErr);
-        }
-      }
-      
-      setSuccess('Product created successfully!');
-      resetForm();
-      setShowAddModal(false);
-      fetchProducts(true, true); // Bust cache to show new product
-      fetchMetrics(true); // Bust cache for updated stats
-      
-      setTimeout(() => setSuccess(null), 3000);
-    } catch (err) {
-      console.error('Product creation error:', err);
-      if (err.response?.status === 409) {
-        setError(`Product with SKU "${formData.product_id.toUpperCase()}" already exists. Please use a different SKU.`);
-      } else if (err.response?.status === 401) {
-        setError('Your session has expired. Please login again.');
-      } else {
-        setError(err.response?.data?.message || err.message || 'Failed to create product');
-      }
-    }
-  };
-
-  // Update product
-  const handleUpdateProduct = async (e) => {
-    e.preventDefault();
-    setError(null);
-    setSuccess(null);
-    
-    try {
-      // Map frontend fields to MongoDB backend schema
-      const updateData = {};
-      if (formData.name) updateData.name = formData.name.trim();
-      if (formData.category) updateData.category = formData.category;
-      if (formData.description !== undefined) updateData.description = formData.description.trim() || '';
-      if (formData.unit_price) {
-        updateData.costPrice = parseFloat(formData.unit_price);
-        updateData.sellingPrice = parseFloat(formData.unit_price);
-      }
-      if (formData.reorder_point) updateData.minThreshold = parseInt(formData.reorder_point);
-      if (formData.max_stock) updateData.stockQuantity = parseInt(formData.max_stock);
-      
-      await productAPI.updateProduct(selectedProduct._id || selectedProduct.id, updateData);
-      
-      // Upload image if provided
-      if (imageFile && selectedProduct.id) {
-        try {
-          await productAPI.uploadPrimaryImage(selectedProduct.id, imageFile);
-        } catch (imgErr) {
-          console.warn('Image upload failed:', imgErr);
-        }
-      }
-      
-      setSuccess('Product updated successfully!');
-      resetForm();
-      setShowEditModal(false);
-      setSelectedProduct(null);
-      fetchProducts(true, true); // Bust cache to show updated product
-      fetchMetrics(true); // Bust cache for updated stats
-      
-      setTimeout(() => setSuccess(null), 3000);
-    } catch (err) {
-      setError(err.response?.data?.detail || err.message || 'Failed to update product');
-    }
-  };
-
-  // Delete product
-  const handleDeleteProduct = async (productId) => {
-    if (!window.confirm('Are you sure you want to delete this product?')) {
-      return;
-    }
-    
-    setError(null);
-    setSuccess(null);
-    
-    try {
-      await productAPI.deleteProduct(productId);
-      setSuccess('Product deleted successfully!');
-      fetchProducts(true, true); // Bust cache after deletion
-      fetchMetrics(true); // Bust cache for updated stats
-      setTimeout(() => setSuccess(null), 3000);
-    } catch (err) {
-      setError(err.response?.data?.detail || err.message || 'Failed to delete product');
-    }
-  };
-
-  // Reset form
-  const resetForm = () => {
-    setFormData({
-      product_id: '',
-      name: '',
-      category: '',
-      description: '',
-      unit_price: '',
-      supplier_id: '',
-      reorder_point: 10,
-      max_stock: 100,
-      weight_kg: 0,
-      dimensions: '',
-    });
-    setImageFile(null);
-    setImagePreview(null);
-  };
-
-  // Open edit modal
   const openEditModal = (product) => {
     setSelectedProduct(product);
     setFormData({
-      product_id: product.sku,
-      name: product.name,
-      category: product.category,
+      sku: product.sku || '',
+      name: product.name || '',
+      category: product.category || '',
       description: product.description || '',
-      unit_price: product.sellingPrice || product.costPrice || 0,
-      supplier_id: product.supplier?.name || '',
-      reorder_point: product.minThreshold || 10,
-      max_stock: product.stockQuantity || 0,
-      weight_kg: 0,
-      dimensions: '',
+      costPrice: product.costPrice ?? '',
+      sellingPrice: product.sellingPrice ?? '',
+      stockQuantity: product.stockQuantity ?? 0,
+      minThreshold: product.minThreshold ?? 10,
+      unit: product.unit || 'pieces',
+      supplierName: product.supplier?.name || '',
+      isActive: product.isActive !== undefined ? Boolean(product.isActive) : true,
     });
-    setImagePreview(product.image);
     setShowEditModal(true);
   };
 
-  // Handle image selection
-  const handleImageSelect = (e) => {
-    const file = e.target.files[0];
-    if (file) {
-      setImageFile(file);
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setImagePreview(reader.result);
-      };
-      reader.readAsDataURL(file);
+  const resolveSupplierPayload = (supplierName) => {
+    const trimmed = supplierName?.trim();
+    if (!trimmed) return undefined;
+    const matched = suppliers.find(
+      (s) => s.name?.toLowerCase() === trimmed.toLowerCase()
+    );
+    return {
+      name: matched?.name || trimmed,
+      ...(matched?.email ? { email: matched.email } : {}),
+      ...(matched?.phone ? { phone: matched.phone } : {}),
+      ...(matched?.address ? { address: matched.address } : {}),
+    };
+  };
+
+  const handleCreateProduct = async (e) => {
+    e.preventDefault();
+    if (!formData.sku.trim() || !formData.name.trim()) {
+      toast.error('SKU and Product Name are required');
+      return;
+    }
+
+    const sellingPrice = parseFloat(formData.sellingPrice);
+    if (Number.isNaN(sellingPrice) || sellingPrice < 0) {
+      toast.error('Please enter a valid selling price');
+      return;
+    }
+
+    const costPriceRaw = parseFloat(formData.costPrice);
+    const costPrice = !Number.isNaN(costPriceRaw) && costPriceRaw >= 0 ? costPriceRaw : sellingPrice;
+
+    try {
+      setSubmitting(true);
+      const supplierPayload = resolveSupplierPayload(formData.supplierName);
+      await productAPI.createProduct({
+        sku: formData.sku.toUpperCase().trim(),
+        name: formData.name.trim(),
+        category: formData.category.trim() || 'Other',
+        description: formData.description.trim(),
+        costPrice,
+        sellingPrice,
+        stockQuantity: Math.max(0, parseInt(formData.stockQuantity, 10) || 0),
+        minThreshold: Math.max(0, parseInt(formData.minThreshold, 10) || 10),
+        unit: formData.unit || 'pieces',
+        isActive: formData.isActive,
+        ...(supplierPayload ? { supplier: supplierPayload } : {}),
+      });
+
+      toast.success(`Product "${formData.name.trim()}" added`);
+      setShowAddModal(false);
+      setFormData(INITIAL_FORM_DATA);
+      await fetchCatalogData({ showSpinner: false });
+    } catch (err) {
+      if (err.response?.status === 409) {
+        toast.error(`SKU "${formData.sku.toUpperCase().trim()}" already exists in this company`);
+      } else {
+        toast.error(err.response?.data?.message || err.message || 'Failed to create product');
+      }
+    } finally {
+      setSubmitting(false);
     }
   };
 
-  const getStatusVariant = (status) => {
-    const variants = {
-      in_stock: 'success',
-      low_stock: 'warning',
-      out_of_stock: 'destructive',
-    };
-    return variants[status] || 'default';
+  const handleUpdateProduct = async (e) => {
+    e.preventDefault();
+    if (!selectedProduct) return;
+
+    const sellingPrice = parseFloat(formData.sellingPrice);
+    if (Number.isNaN(sellingPrice) || sellingPrice < 0) {
+      toast.error('Please enter a valid selling price');
+      return;
+    }
+
+    const costPriceRaw = parseFloat(formData.costPrice);
+    const costPrice = !Number.isNaN(costPriceRaw) && costPriceRaw >= 0 ? costPriceRaw : sellingPrice;
+
+    try {
+      setSubmitting(true);
+      const supplierPayload = resolveSupplierPayload(formData.supplierName);
+      await productAPI.updateProduct(selectedProduct._id || selectedProduct.id, {
+        name: formData.name.trim(),
+        category: formData.category.trim() || 'Other',
+        description: formData.description.trim(),
+        costPrice,
+        sellingPrice,
+        stockQuantity: Math.max(0, parseInt(formData.stockQuantity, 10) || 0),
+        minThreshold: Math.max(0, parseInt(formData.minThreshold, 10) || 10),
+        unit: formData.unit || 'pieces',
+        isActive: formData.isActive,
+        ...(supplierPayload ? { supplier: supplierPayload } : {}),
+      });
+
+      toast.success(`Product "${formData.name.trim()}" updated`);
+      setShowEditModal(false);
+      setSelectedProduct(null);
+      setFormData(INITIAL_FORM_DATA);
+      await fetchCatalogData({ showSpinner: false });
+    } catch (err) {
+      toast.error(err.response?.data?.message || err.message || 'Failed to update product');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const filteredProducts = products.filter(product => {
-    const matchesSearch = product.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                         product.sku?.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesCategory = categoryFilter === 'all' || product.category === categoryFilter;
-    return matchesSearch && matchesCategory;
-  });
+  const handleConfirmDelete = async () => {
+    if (!productToDelete) return;
+    try {
+      setDeleting(true);
+      await productAPI.deleteProduct(productToDelete._id || productToDelete.id);
+      toast.success(`Product "${productToDelete.name}" deleted`);
+      setProductToDelete(null);
+      await fetchCatalogData({ showSpinner: false });
+    } catch (err) {
+      toast.error(err.response?.data?.message || err.message || 'Failed to delete product');
+    } finally {
+      setDeleting(false);
+    }
+  };
 
-  if (loading && products.length === 0) {
-    return <LoadingSpinner text="Loading products..." />;
-  }
+  const filteredProducts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return products.filter((product) => {
+      if (activeTab === 'catalog' && product.isActive === false) return false;
+      if (categoryFilter !== 'all' && product.category !== categoryFilter) return false;
+
+      const status = getProductStatus(product);
+      if (statusFilter === 'in_stock' && status !== 'In Stock') return false;
+      if (statusFilter === 'low_stock' && status !== 'Low Stock') return false;
+      if (statusFilter === 'out_of_stock' && status !== 'Out of Stock') return false;
+
+      if (!q) return true;
+      return (
+        product.name?.toLowerCase().includes(q) ||
+        product.sku?.toLowerCase().includes(q) ||
+        product.category?.toLowerCase().includes(q) ||
+        product.supplier?.name?.toLowerCase().includes(q)
+      );
+    });
+  }, [products, activeTab, categoryFilter, statusFilter, searchQuery]);
+
+  const tabs = [
+    { id: 'catalog', label: 'Catalog View', icon: Grid },
+    { id: 'manage', label: `Manage Inventory (${products.length})`, icon: ClipboardList },
+  ];
+
+  const resetFilters = () => {
+    setSearchQuery('');
+    setCategoryFilter('all');
+    setStatusFilter('all');
+  };
 
   return (
     <div className="space-y-6 animate-fade-in">
-      {/* Connection Status & Alerts */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          {isConnected ? (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Wifi className="h-4 w-4 text-success" />
-              <span>Connected</span>
-              {lastUpdate && (
-                <span className="text-xs">
-                  Last updated: {lastUpdate.toLocaleTimeString()}
-                </span>
-              )}
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 text-sm text-destructive">
-              <WifiOff className="h-4 w-4" />
-              <span>Connection lost. Retrying...</span>
-            </div>
-          )}
-          {isPolling && (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <RefreshCw className="h-3 w-3 animate-spin" />
-              <span>Auto-refresh enabled</span>
-            </div>
-          )}
-        </div>
-        <Button variant="outline" size="sm" onClick={handleRefresh}>
-          <RefreshCw className="h-4 w-4 mr-2" />
-          Refresh
-        </Button>
-      </div>
-
-      {/* Success/Error Alerts */}
-      {success && (
-        <Alert variant="success" onClose={() => setSuccess(null)}>
-          <CheckCircle2 className="h-4 w-4 mr-2" />
-          {success}
-        </Alert>
-      )}
-      {error && (
-        <Alert variant="destructive" onClose={() => setError(null)}>
-          <AlertCircle className="h-4 w-4 mr-2" />
-          {error}
-        </Alert>
-      )}
-
-      {/* Tabs */}
-      <div className="flex items-center gap-6 border-b border-border pb-2">
-        <button
-          onClick={() => setActiveTab('catalog')}
-          className={`flex items-center gap-2 px-4 py-2 font-medium transition-colors ${
-            activeTab === 'catalog'
-              ? 'text-primary border-b-2 border-primary'
-              : 'text-muted-foreground hover:text-foreground'
-          }`}
-        >
-          <Grid className="h-4 w-4" />
-          Product Catalog
-        </button>
-        <button
-          onClick={() => setActiveTab('manage')}
-          className={`flex items-center gap-2 px-4 py-2 font-medium transition-colors ${
-            activeTab === 'manage'
-              ? 'text-primary border-b-2 border-primary'
-              : 'text-muted-foreground hover:text-foreground'
-          }`}
-        >
-          <ClipboardList className="h-4 w-4" />
-          Manage Products
-        </button>
-      </div>
-
-      {/* Page Header */}
-      <div className="flex items-center justify-between">
+      {/* Unified Top Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-heading font-bold tracking-tight">
-            {activeTab === 'catalog' ? 'Product Catalog' : 'Manage Products'}
-          </h1>
-          <p className="text-muted-foreground mt-1">
-            {activeTab === 'catalog'
-              ? 'Browse your product catalog'
-              : 'Add, edit, and manage product inventory'}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl sm:text-3xl font-heading font-bold tracking-tight text-foreground">
+              Product Catalog
+            </h1>
+            <span
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium border',
+                isConnected
+                  ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20'
+                  : 'bg-rose-500/10 text-rose-500 border-rose-500/20'
+              )}
+            >
+              <span
+                className={cn(
+                  'w-1.5 h-1.5 rounded-full',
+                  isConnected ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'
+                )}
+              />
+              {isConnected
+                ? `Live Sync${lastUpdate ? ` • ${lastUpdate.toLocaleTimeString()}` : ''}`
+                : 'Reconnecting'}
+            </span>
+          </div>
+          <p className="text-sm text-muted-foreground mt-1">
+            Browse SKUs, stock thresholds, pricing, and supplier mappings across your warehouse.
           </p>
         </div>
-        {activeTab === 'manage' && (
-          <Button onClick={() => {
-            resetForm();
-            setShowAddModal(true);
-          }}>
-            <Plus className="h-4 w-4 mr-2" />
+
+        <div className="flex items-center gap-2.5">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => fetchCatalogData({ manual: true })}
+            disabled={refreshing}
+            className="gap-2"
+          >
+            <RefreshCw className={cn('h-4 w-4', refreshing && 'animate-spin')} />
+            Refresh
+          </Button>
+          <Button size="sm" onClick={openAddModal} className="gap-2">
+            <Plus className="h-4 w-4" />
             Add Product
           </Button>
-        )}
+        </div>
       </div>
 
-      {/* Metrics */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <MetricCard
-          title="Total Products"
-          value={metrics.totalProducts.toLocaleString()}
-          icon={Package}
-          variant="primary"
-        />
-        <MetricCard
-          title="In Stock"
-          value={metrics.inStock.toLocaleString()}
-          icon={Package}
-          variant="success"
-        />
-        <MetricCard
-          title="Low Stock"
-          value={metrics.lowStock.toLocaleString()}
-          icon={Package}
-          variant="warning"
-        />
-        <MetricCard
-          title="Out of Stock"
-          value={metrics.outOfStock.toLocaleString()}
-          icon={Package}
-          variant="destructive"
-        />
+      {/* Unified Tab Bar */}
+      <div className="border-b border-border overflow-x-auto">
+        <div className="flex items-center gap-1 min-w-max">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={cn(
+                  'flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap',
+                  isActive
+                    ? 'border-primary text-primary'
+                    : 'border-transparent text-muted-foreground hover:text-foreground hover:border-border'
+                )}
+              >
+                <Icon className="h-4 w-4" />
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {/* Filters and View Toggle (Catalog) */}
-      {activeTab === 'catalog' && (
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex items-center gap-4 flex-1">
-                <Input
-                  placeholder="Search products..."
-                  icon={Search}
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-64"
-                />
-                <select
-                  value={categoryFilter}
-                  onChange={(e) => setCategoryFilter(e.target.value)}
-                  className="px-4 py-2 rounded-lg border border-border bg-background"
-                >
-                  <option value="all">All Categories</option>
-                  {categories.map((cat) => (
-                    <option key={cat} value={cat}>{cat}</option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant={viewMode === 'grid' ? 'primary' : 'outline'}
-                  size="sm"
-                  onClick={() => setViewMode('grid')}
-                >
-                  <Grid className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant={viewMode === 'list' ? 'primary' : 'outline'}
-                  size="sm"
-                  onClick={() => setViewMode('list')}
-                >
-                  <List className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Product Catalog */}
-      {activeTab === 'catalog' && (
+      {/* KPI Cards */}
+      {loading && products.length === 0 ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          {[1, 2, 3, 4].map((item) => (
+            <div key={item} className="h-28 rounded-xl border border-border bg-card animate-pulse" />
+          ))}
+        </div>
+      ) : (
         <>
-          {loading && products.length > 0 && (
-            <div className="text-center text-muted-foreground py-4">
-              <RefreshCw className="h-4 w-4 animate-spin inline mr-2" />
-              Updating products...
-            </div>
-          )}
-          {viewMode === 'grid' ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-              {filteredProducts.map((product) => (
-                <Card key={product._id || product.id} hover className="overflow-hidden">
-                  <div className="relative h-48 bg-muted flex items-center justify-center">
-                    <img 
-                      src={getProductImage(product)} 
-                      alt={product.name}
-                      className="w-full h-full object-cover"
-                      onError={(e) => {
-                        e.target.src = DEFAULT_PRODUCT_IMAGES.default;
-                      }}
-                    />
-                    <Badge 
-                      variant={getStatusVariant(product.status)}
-                      className="absolute top-2 right-2"
-                    >
-                      {product.status?.replace('_', ' ') || 'Unknown'}
-                    </Badge>
-                  </div>
-                  <CardContent className="pt-4">
-                    <h3 className="font-semibold text-lg mb-1">{product.name}</h3>
-                    <p className="text-sm text-muted-foreground mb-2">{product.sku}</p>
-                    <div className="flex items-center justify-between mb-3">
-                      <span className="text-2xl font-bold">₹{product.sellingPrice || 0}</span>
-                      <span className="text-sm text-muted-foreground">Stock: {product.stockQuantity || 0}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Button 
-                        variant="outline" 
-                        size="sm" 
-                        className="flex-1"
-                        onClick={() => {
-                          setActiveTab('manage');
-                          openEditModal(product);
-                        }}
-                      >
-                        <ClipboardList className="h-4 w-4 mr-1" />
-                        Manage
-                      </Button>
-                      <Button 
-                        variant="outline" 
-                        size="sm"
-                        onClick={() => {
-                          setSelectedProduct(product);
-                          setShowImageModal(true);
-                        }}
-                      >
-                        <ImageIcon className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          ) : (
-            <Card>
-              <CardHeader>
-                <CardTitle>Products List</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Image</TableHead>
-                      <TableHead>Product</TableHead>
-                      <TableHead>Category</TableHead>
-                      <TableHead>Price</TableHead>
-                      <TableHead>Stock</TableHead>
-                      <TableHead>Supplier</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Action</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {filteredProducts.map((product) => (
-                      <TableRow key={product._id || product.id}>
-                        <TableCell>
-                          <img 
-                            src={getProductImage(product)} 
-                            alt={product.name} 
-                            className="w-12 h-12 rounded object-cover"
-                            onError={(e) => {
-                              e.target.src = DEFAULT_PRODUCT_IMAGES.default;
-                            }}
-                          />
-                        </TableCell>
-                        <TableCell>
-                          <div>
-                            <div className="font-medium">{product.name}</div>
-                            <div className="text-sm text-muted-foreground">{product.sku}</div>
-                          </div>
-                        </TableCell>
-                        <TableCell>{product.category}</TableCell>
-                        <TableCell className="font-semibold">₹{product.sellingPrice || 0}</TableCell>
-                        <TableCell>{product.stockQuantity || 0}</TableCell>
-                        <TableCell>{product.supplier?.name || 'N/A'}</TableCell>
-                        <TableCell>
-                          <Badge variant={getStatusVariant(product.status)}>
-                            {product.status?.replace('_', ' ') || 'Unknown'}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <Button 
-                            variant="outline" 
-                            size="sm" 
-                            onClick={() => {
-                              openEditModal(product);
-                            }}
-                          >
-                            Manage
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </CardContent>
-            </Card>
-          )}
-          {filteredProducts.length === 0 && !loading && (
-            <Card>
-              <CardContent className="p-8 text-center text-muted-foreground">
-                No products found. {searchQuery || categoryFilter !== 'all' ? 'Try adjusting your filters.' : 'Add your first product.'}
-              </CardContent>
-            </Card>
-          )}
-        </>
-      )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            <MetricCard
+              title="Total Products"
+              value={metrics.totalProducts.toLocaleString()}
+              icon={Package}
+              variant="primary"
+            />
+            <MetricCard
+              title="In Stock"
+              value={metrics.inStock.toLocaleString()}
+              icon={CheckCircle2}
+              variant="success"
+            />
+            <MetricCard
+              title="Low Stock"
+              value={metrics.lowStock.toLocaleString()}
+              icon={AlertTriangle}
+              variant="accent"
+            />
+            <MetricCard
+              title="Out of Stock"
+              value={metrics.outOfStock.toLocaleString()}
+              icon={XCircle}
+              variant="rose"
+            />
+          </div>
 
-      {/* Manage Products */}
-      {activeTab === 'manage' && (
-        <>
+          {/* Search & Filter Toolbar */}
           <Card>
-            <CardContent className="pt-6">
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-4 flex-1">
-                  <Input
-                    placeholder="Search products..."
-                    icon={Search}
+            <CardContent className="p-4">
+              <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-3">
+                <div className="relative flex-1">
+                  <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-64"
+                    placeholder="Search by product name, SKU, category, or supplier..."
+                    className="w-full h-10 pl-9 pr-4 rounded-lg border border-input bg-background text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                   />
-                  <select
-                    value={categoryFilter}
-                    onChange={(e) => setCategoryFilter(e.target.value)}
-                    className="px-4 py-2 rounded-lg border border-border bg-background"
-                  >
-                    <option value="all">All Categories</option>
-                    {categories.map((cat) => (
-                      <option key={cat} value={cat}>{cat}</option>
-                    ))}
-                  </select>
                 </div>
-                <Button onClick={() => {
-                  resetForm();
-                  setShowAddModal(true);
-                }}>
-                  <Plus className="h-4 w-4 mr-2" />
-                  Add Product
-                </Button>
+
+                <div className="flex flex-wrap sm:flex-nowrap items-center gap-3">
+                  <div className="relative w-full sm:w-44">
+                    <select
+                      value={categoryFilter}
+                      onChange={(e) => setCategoryFilter(e.target.value)}
+                      className="w-full h-10 pl-3.5 pr-9 rounded-lg border border-input bg-background text-sm text-foreground appearance-none focus:outline-none focus:ring-2 focus:ring-ring"
+                    >
+                      <option value="all">All Categories</option>
+                      {filterCategories.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="h-4 w-4 text-muted-foreground absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
+
+                  <div className="relative w-full sm:w-40">
+                    <select
+                      value={statusFilter}
+                      onChange={(e) => setStatusFilter(e.target.value)}
+                      className="w-full h-10 pl-3.5 pr-9 rounded-lg border border-input bg-background text-sm text-foreground appearance-none focus:outline-none focus:ring-2 focus:ring-ring"
+                    >
+                      <option value="all">All Stock Levels</option>
+                      <option value="in_stock">In Stock</option>
+                      <option value="low_stock">Low Stock</option>
+                      <option value="out_of_stock">Out of Stock</option>
+                    </select>
+                    <ChevronDown className="h-4 w-4 text-muted-foreground absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
+
+                  {activeTab === 'catalog' && (
+                    <div className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('grid')}
+                        className={cn(
+                          'p-1.5 rounded-md transition-colors',
+                          viewMode === 'grid'
+                            ? 'bg-primary text-primary-foreground shadow-xs'
+                            : 'text-muted-foreground hover:text-foreground'
+                        )}
+                        aria-label="Grid view"
+                      >
+                        <Grid className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('list')}
+                        className={cn(
+                          'p-1.5 rounded-md transition-colors',
+                          viewMode === 'list'
+                            ? 'bg-primary text-primary-foreground shadow-xs'
+                            : 'text-muted-foreground hover:text-foreground'
+                        )}
+                        aria-label="List view"
+                      >
+                        <List className="h-4 w-4" />
+                      </button>
+                    </div>
+                  )}
+
+                  <span className="text-xs text-muted-foreground whitespace-nowrap px-1">
+                    {filteredProducts.length} of {products.length}
+                  </span>
+                </div>
               </div>
             </CardContent>
           </Card>
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Manage Products</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {loading && products.length > 0 && (
-                <div className="text-center text-muted-foreground py-4">
-                  <RefreshCw className="h-4 w-4 animate-spin inline mr-2" />
-                  Updating products...
+          {/* Empty State */}
+          {filteredProducts.length === 0 ? (
+            <Card>
+              <CardContent className="py-14 flex flex-col items-center justify-center text-center">
+                <div className="w-14 h-14 rounded-2xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center mb-4">
+                  <Package className="h-7 w-7" />
                 </div>
-              )}
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Image</TableHead>
-                    <TableHead>Product</TableHead>
-                    <TableHead>Category</TableHead>
-                    <TableHead>Price</TableHead>
-                    <TableHead>Stock</TableHead>
-                    <TableHead>Supplier</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredProducts.map((product) => (
-                    <TableRow key={product._id || product.id}>
-                      <TableCell>
-                        <img 
-                          src={getProductImage(product)} 
-                          alt={product.name} 
-                          className="w-12 h-12 rounded object-cover"
+                <h3 className="text-lg font-semibold text-foreground">
+                  {products.length === 0 ? 'No products in catalog yet' : 'No matching products'}
+                </h3>
+                <p className="text-sm text-muted-foreground mt-1 max-w-md">
+                  {products.length === 0
+                    ? 'Add your first product SKU with pricing, stock thresholds, and supplier mapping.'
+                    : 'Try clearing your search query or switching the category/stock filters.'}
+                </p>
+                <div className="mt-5 flex items-center gap-2.5">
+                  {products.length === 0 ? (
+                    <Button onClick={openAddModal} className="gap-2">
+                      <Plus className="h-4 w-4" />
+                      Add First Product
+                    </Button>
+                  ) : (
+                    <Button variant="outline" onClick={resetFilters}>
+                      Clear Filters
+                    </Button>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          ) : activeTab === 'catalog' && viewMode === 'grid' ? (
+            /* Catalog Grid View */
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
+              {filteredProducts.map((product) => {
+                const statusLabel = getProductStatus(product);
+                const qty = Number(product.stockQuantity ?? 0);
+                const threshold = Number(product.minThreshold ?? 10);
+
+                return (
+                  <Card
+                    key={product._id || product.id}
+                    className="overflow-hidden border-border/80 hover:border-primary/40 transition-all duration-200 flex flex-col justify-between group"
+                  >
+                    <div>
+                      <div className="relative h-44 bg-muted overflow-hidden">
+                        <img
+                          src={getProductImage(product)}
+                          alt={product.name}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                           onError={(e) => {
-                            e.target.src = DEFAULT_PRODUCT_IMAGES.default;
+                            e.currentTarget.src = DEFAULT_PRODUCT_IMAGES.default;
                           }}
                         />
-                      </TableCell>
-                      <TableCell>
-                        <div>
-                          <div className="font-medium">{product.name}</div>
-                          <div className="text-sm text-muted-foreground">{product.sku}</div>
-                        </div>
-                      </TableCell>
-                      <TableCell>{product.category}</TableCell>
-                      <TableCell className="font-semibold">₹{product.sellingPrice || 0}</TableCell>
-                      <TableCell>{product.stockQuantity || 0}</TableCell>
-                      <TableCell>{product.supplier?.name || 'N/A'}</TableCell>
-                      <TableCell>
-                        <Badge variant={getStatusVariant(getProductStatus(product))}>
-                          {getProductStatus(product)}
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-transparent" />
+                        {product.category && (
+                          <span className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded-full bg-black/60 backdrop-blur-md text-white px-2.5 py-0.5 text-[11px] font-medium border border-white/15">
+                            <Tag className="h-3 w-3" />
+                            {product.category}
+                          </span>
+                        )}
+                        <Badge
+                          variant={getStatusVariant(statusLabel)}
+                          className="absolute top-2.5 right-2.5 shadow-sm"
+                        >
+                          {statusLabel}
                         </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-2">
-                          <Button 
-                            variant="ghost" 
-                            size="sm"
-                            onClick={() => openEditModal(product)}
-                          >
-                            <Edit2 className="h-4 w-4" />
-                          </Button>
-                          <Button 
-                            variant="ghost" 
-                            size="sm"
-                            onClick={() => {
-                              setSelectedProduct(product);
-                              setShowImageModal(true);
-                            }}
-                          >
-                            <ImageIcon className="h-4 w-4" />
-                          </Button>
-                          <Button 
-                            variant="ghost" 
-                            size="sm"
-                            onClick={() => handleDeleteProduct(product._id || product.id)}
-                            className="text-destructive hover:text-destructive"
-                          >
-                            <X className="h-4 w-4" />
-                          </Button>
+                        <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-white">
+                          <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-black/50 backdrop-blur-sm border border-white/15">
+                            {product.sku}
+                          </span>
                         </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-              {filteredProducts.length === 0 && !loading && (
-                <div className="p-8 text-center text-muted-foreground">
-                  No products found. {searchQuery || categoryFilter !== 'all' ? 'Try adjusting your filters.' : 'Add your first product.'}
+                      </div>
+
+                      <CardContent className="p-4 space-y-3">
+                        <div>
+                          <h3 className="font-semibold text-base text-foreground line-clamp-1">
+                            {product.name}
+                          </h3>
+                          {product.description ? (
+                            <p className="text-xs text-muted-foreground line-clamp-1 mt-0.5">
+                              {product.description}
+                            </p>
+                          ) : null}
+                        </div>
+
+                        <div className="flex items-baseline justify-between pt-1">
+                          <div>
+                            <span className="text-xl font-bold text-foreground">
+                              {formatINR(product.sellingPrice)}
+                            </span>
+                            <span className="text-xs text-muted-foreground ml-1">
+                              / {product.unit || 'unit'}
+                            </span>
+                          </div>
+                          <span
+                            className={cn(
+                              'text-xs font-medium',
+                              qty <= 0
+                                ? 'text-rose-500'
+                                : qty < threshold
+                                  ? 'text-amber-500'
+                                  : 'text-emerald-500'
+                            )}
+                          >
+                            {qty} in stock
+                          </span>
+                        </div>
+
+                        {product.supplier?.name && (
+                          <div className="flex items-center gap-1.5 text-xs text-muted-foreground pt-2 border-t border-border/60">
+                            <Building2 className="h-3.5 w-3.5 shrink-0 text-primary/70" />
+                            <span className="truncate">{product.supplier.name}</span>
+                          </div>
+                        )}
+                      </CardContent>
+                    </div>
+
+                    <div className="px-4 pb-4 pt-1 flex items-center gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="flex-1 gap-1.5"
+                        onClick={() => openEditModal(product)}
+                      >
+                        <Edit2 className="h-3.5 w-3.5" />
+                        Edit Details
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setProductToDelete(product)}
+                        className="text-rose-500 hover:text-rose-600 hover:bg-rose-500/10 px-2.5"
+                        aria-label={`Delete ${product.name}`}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  </Card>
+                );
+              })}
+            </div>
+          ) : (
+            /* Unified List & Manage Table */
+            <Card>
+              <CardHeader className="pb-3 border-b border-border/60 flex flex-row items-center justify-between">
+                <CardTitle className="text-base font-semibold">
+                  {activeTab === 'catalog' ? 'Catalog Directory' : 'Inventory Management'}
+                </CardTitle>
+                <span className="text-xs text-muted-foreground">
+                  {filteredProducts.length} SKU{filteredProducts.length === 1 ? '' : 's'}
+                </span>
+              </CardHeader>
+              <CardContent className="p-0">
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Product</TableHead>
+                        <TableHead>Category</TableHead>
+                        <TableHead>Selling Price</TableHead>
+                        <TableHead>Stock</TableHead>
+                        <TableHead>Supplier</TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead className="text-right">Actions</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {filteredProducts.map((product) => {
+                        const statusLabel = getProductStatus(product);
+                        return (
+                          <TableRow key={product._id || product.id}>
+                            <TableCell>
+                              <div className="flex items-center gap-3">
+                                <img
+                                  src={getProductImage(product)}
+                                  alt={product.name}
+                                  className="w-10 h-10 rounded-lg object-cover border border-border/60 shrink-0"
+                                  onError={(e) => {
+                                    e.currentTarget.src = DEFAULT_PRODUCT_IMAGES.default;
+                                  }}
+                                />
+                                <div className="min-w-0">
+                                  <div className="font-medium text-foreground truncate max-w-[220px]">
+                                    {product.name}
+                                  </div>
+                                  <div className="text-xs font-mono text-muted-foreground">
+                                    {product.sku}
+                                  </div>
+                                </div>
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              <Badge variant="secondary">{product.category || 'Other'}</Badge>
+                            </TableCell>
+                            <TableCell>
+                              <div className="font-semibold text-foreground">
+                                {formatINR(product.sellingPrice)}
+                              </div>
+                              <div className="text-[11px] text-muted-foreground">
+                                Cost: {formatINR(product.costPrice)} / {product.unit || 'unit'}
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              <div className="font-medium text-foreground">
+                                {product.stockQuantity ?? 0}
+                              </div>
+                              <div className="text-[11px] text-muted-foreground">
+                                Min: {product.minThreshold ?? 10}
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-sm text-muted-foreground">
+                              {product.supplier?.name || '—'}
+                            </TableCell>
+                            <TableCell>
+                              <Badge variant={getStatusVariant(statusLabel)}>
+                                {statusLabel}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <div className="inline-flex items-center gap-1.5">
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => openEditModal(product)}
+                                  className="gap-1.5 text-xs"
+                                >
+                                  <Edit2 className="h-3.5 w-3.5" />
+                                  Edit
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => setProductToDelete(product)}
+                                  className="text-rose-500 hover:text-rose-600 hover:bg-rose-500/10 px-2"
+                                  aria-label={`Delete ${product.name}`}
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </Button>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
                 </div>
-              )}
-            </CardContent>
-          </Card>
+              </CardContent>
+            </Card>
+          )}
         </>
       )}
 
       {/* Add Product Modal */}
       <Modal
         isOpen={showAddModal}
+        onClose={() => !submitting && setShowAddModal(false)}
         title="Add New Product"
-        onClose={() => {
-          setShowAddModal(false);
-          resetForm();
-        }}
+        description="Register a product SKU with pricing, stock levels, and supplier link."
+        size="lg"
       >
-        <form onSubmit={handleCreateProduct}>
-          <div className="space-y-4">
-            <Input 
-              label="Product ID*" 
-              placeholder="PROD-001" 
-              value={formData.product_id}
-              onChange={(e) => setFormData({ ...formData, product_id: e.target.value })}
-              required
-            />
-            <Input 
-              label="Product Name*" 
-              placeholder="Enter product name" 
-              value={formData.name}
-              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-              required
-            />
-            <Input
-              label="Category*"
-              placeholder="Type category (e.g., Electronics)"
-              value={formData.category}
-              onChange={(e) => setFormData({ ...formData, category: e.target.value })}
-              required
-            />
-            <div>
-              <label className="block text-sm font-medium mb-2">Description</label>
-              <textarea
-                placeholder="Product description"
-                value={formData.description}
-                onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                className="flex min-h-[80px] w-full rounded-lg border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                rows={3}
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <Input 
-                label="Price*" 
-                type="number" 
-                step="0.01"
-                placeholder="0.00" 
-                value={formData.unit_price}
-                onChange={(e) => setFormData({ ...formData, unit_price: e.target.value })}
-                required
-              />
-              <Input 
-                label="Supplier ID*" 
-                placeholder="SUPPLIER_001" 
-                value={formData.supplier_id}
-                onChange={(e) => setFormData({ ...formData, supplier_id: e.target.value })}
-                required
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <Input 
-                label="Reorder Point" 
-                type="number" 
-                placeholder="10" 
-                value={formData.reorder_point}
-                onChange={(e) => setFormData({ ...formData, reorder_point: e.target.value })}
-              />
-              <Input 
-                label="Max Stock" 
-                type="number" 
-                placeholder="100" 
-                value={formData.max_stock}
-                onChange={(e) => setFormData({ ...formData, max_stock: e.target.value })}
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium mb-2">Product Image</label>
-              <input
-                type="file"
-                accept="image/*"
-                onChange={handleImageSelect}
-                className="w-full px-4 py-2 rounded-lg border border-border bg-background"
-              />
-              {imagePreview && (
-                <img src={imagePreview} alt="Preview" className="mt-2 w-32 h-32 object-cover rounded" />
-              )}
-            </div>
+        <form onSubmit={handleCreateProduct} className="space-y-4">
+          <ProductFormFields
+            data={formData}
+            setData={setFormData}
+            categories={categories}
+            suppliers={suppliers}
+          />
+          <div className="flex items-center justify-end gap-3 pt-4 border-t border-border">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setShowAddModal(false)}
+              disabled={submitting}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={submitting} className="gap-2">
+              <Plus className="h-4 w-4" />
+              {submitting ? 'Creating...' : 'Create Product'}
+            </Button>
           </div>
-          <ModalFooter>
-            <Button type="button" variant="outline" onClick={() => {
-              setShowAddModal(false);
-              resetForm();
-            }}>Cancel</Button>
-            <Button type="submit">Add Product</Button>
-          </ModalFooter>
         </form>
       </Modal>
 
       {/* Edit Product Modal */}
-      {selectedProduct && (
-        <Modal
-          isOpen={showEditModal}
-          title="Edit Product"
-          onClose={() => {
-            setShowEditModal(false);
-            setSelectedProduct(null);
-            resetForm();
-          }}
-        >
-          <form onSubmit={handleUpdateProduct}>
-            <div className="space-y-4">
-              <Input 
-                label="Product ID" 
-                value={formData.product_id} 
-                disabled
-              />
-              <Input 
-                label="Product Name*" 
-                value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                required
-              />
-              <Input
-                label="Category*"
-                placeholder="Type category (e.g., Electronics)"
-                value={formData.category}
-                onChange={(e) => setFormData({ ...formData, category: e.target.value })}
-                required
-              />
-              <div>
-                <label className="block text-sm font-medium mb-2">Description</label>
-                <textarea
-                  value={formData.description}
-                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                  className="flex min-h-[80px] w-full rounded-lg border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  rows={3}
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <Input 
-                  label="Price*" 
-                  type="number" 
-                  step="0.01"
-                  value={formData.unit_price}
-                  onChange={(e) => setFormData({ ...formData, unit_price: e.target.value })}
-                  required
-                />
-                <Input 
-                  label="Supplier ID*" 
-                  value={formData.supplier_id}
-                  onChange={(e) => setFormData({ ...formData, supplier_id: e.target.value })}
-                  required
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <Input 
-                  label="Reorder Point" 
-                  type="number" 
-                  value={formData.reorder_point}
-                  onChange={(e) => setFormData({ ...formData, reorder_point: e.target.value })}
-                />
-                <Input 
-                  label="Max Stock" 
-                  type="number" 
-                  value={formData.max_stock}
-                  onChange={(e) => setFormData({ ...formData, max_stock: e.target.value })}
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium mb-2">Product Image</label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleImageSelect}
-                  className="w-full px-4 py-2 rounded-lg border border-border bg-background"
-                />
-                {imagePreview && (
-                  <img src={imagePreview} alt="Preview" className="mt-2 w-32 h-32 object-cover rounded" />
-                )}
-              </div>
-            </div>
-            <ModalFooter>
-              <Button type="button" variant="outline" onClick={() => {
-                setShowEditModal(false);
-                setSelectedProduct(null);
-                resetForm();
-              }}>Cancel</Button>
-              <Button type="submit">Save Changes</Button>
-            </ModalFooter>
-          </form>
-        </Modal>
-      )}
-
-      {/* Image Upload Modal */}
-      {selectedProduct && (
-        <Modal
-          isOpen={showImageModal}
-          title="Upload Product Image"
-          onClose={() => {
-            setShowImageModal(false);
-            setSelectedProduct(null);
-            setImageFile(null);
-            setImagePreview(null);
-          }}
-        >
-          <div className="space-y-4">
-            <div className="border-2 border-dashed border-border rounded-lg p-8 text-center">
-              <Upload className="h-12 w-12 mx-auto mb-4 text-muted-foreground" />
-              <p className="text-sm text-muted-foreground mb-2">
-                Drag and drop an image here, or click to select
-              </p>
-              <input
-                type="file"
-                accept="image/*"
-                onChange={handleImageSelect}
-                className="hidden"
-                id="image-upload"
-              />
-              <label htmlFor="image-upload">
-                <Button variant="outline" size="sm" as="span">
-                  Select Image
-                </Button>
-              </label>
-            </div>
-            {imagePreview && (
-              <div className="mt-4">
-                <img src={imagePreview} alt="Preview" className="w-full rounded-lg" />
-              </div>
-            )}
-            {selectedProduct.image && !imagePreview && (
-              <div className="mt-4">
-                <p className="text-sm text-muted-foreground mb-2">Current Image:</p>
-                <img 
-                  src={selectedProduct.image || selectedProduct.primary_image_url || 'https://via.placeholder.com/200'} 
-                  alt="Current" 
-                  className="w-full rounded-lg"
-                  onError={(e) => {
-                    e.target.src = 'https://via.placeholder.com/200';
-                  }}
-                />
-              </div>
-            )}
-          </div>
-          <ModalFooter>
-            <Button 
-              variant="outline" 
-              onClick={() => {
-                setShowImageModal(false);
-                setSelectedProduct(null);
-                setImageFile(null);
-                setImagePreview(null);
-              }}
+      <Modal
+        isOpen={showEditModal && Boolean(selectedProduct)}
+        onClose={() => !submitting && setShowEditModal(false)}
+        title="Edit Product"
+        description={selectedProduct ? `Update SKU ${selectedProduct.sku}` : ''}
+        size="lg"
+      >
+        <form onSubmit={handleUpdateProduct} className="space-y-4">
+          <ProductFormFields
+            data={formData}
+            setData={setFormData}
+            categories={categories}
+            suppliers={suppliers}
+            isEdit
+          />
+          <div className="flex items-center justify-end gap-3 pt-4 border-t border-border">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setShowEditModal(false)}
+              disabled={submitting}
             >
               Cancel
             </Button>
-            <Button 
-              onClick={async () => {
-                if (imageFile && selectedProduct.id) {
-                  try {
-                    await productAPI.uploadPrimaryImage(selectedProduct.id, imageFile);
-                    setSuccess('Image uploaded successfully!');
-                    setShowImageModal(false);
-                    setSelectedProduct(null);
-                    setImageFile(null);
-                    setImagePreview(null);
-                    fetchProducts();
-                    setTimeout(() => setSuccess(null), 3000);
-                  } catch (err) {
-                    setError(err.response?.data?.detail || err.message || 'Failed to upload image');
-                  }
-                }
-              }}
-              disabled={!imageFile}
-            >
-              Upload Image
+            <Button type="submit" disabled={submitting}>
+              {submitting ? 'Updating...' : 'Save Changes'}
             </Button>
-          </ModalFooter>
-        </Modal>
-      )}
+          </div>
+        </form>
+      </Modal>
+
+      {/* Delete Confirmation Modal */}
+      <Modal
+        isOpen={Boolean(productToDelete)}
+        onClose={() => !deleting && setProductToDelete(null)}
+        title="Delete Product"
+        description="This permanently removes the product from inventory."
+        size="sm"
+      >
+        <div className="space-y-5">
+          <div className="flex items-center gap-3 p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/20">
+            <div className="w-10 h-10 rounded-full bg-rose-500/15 flex items-center justify-center text-rose-500 shrink-0">
+              <Trash2 className="h-5 w-5" />
+            </div>
+            <p className="text-sm text-foreground">
+              Delete <strong className="font-semibold">{productToDelete?.name}</strong> (
+              <span className="font-mono text-xs">{productToDelete?.sku}</span>)?
+            </p>
+          </div>
+
+          <div className="flex items-center justify-end gap-3">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setProductToDelete(null)}
+              disabled={deleting}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={handleConfirmDelete}
+              disabled={deleting}
+              className="gap-2"
+            >
+              <Trash2 className="h-4 w-4" />
+              {deleting ? 'Deleting...' : 'Delete Product'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 };

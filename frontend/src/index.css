@@ -76,11 +76,6 @@
     html {
       scroll-behavior: auto;
     }
-    *, *::before, *::after {
-      animation-duration: 0.01ms !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
-    }
   }
 }
 
@@ -232,4 +227,81 @@
   .leaflet-control {
     z-index: 2 !important;
   }
+}
+
+@keyframes setuDashFlow {
+  0% { stroke-dashoffset: 64; }
+  100% { stroke-dashoffset: 0; }
+}
+
+@keyframes setuRouteMove {
+  0% { transform: translate(0px, 0px); opacity: 0.9; }
+  35% { transform: translate(78px, -36px); opacity: 1; }
+  70% { transform: translate(152px, -14px); opacity: 1; }
+  100% { transform: translate(210px, -52px); opacity: 0.9; }
+}
+
+@keyframes setuRadarPing {
+  0% { transform: scale(0.6); opacity: 0.85; }
+  100% { transform: scale(2.1); opacity: 0; }
+}
+
+@keyframes setuBarWave {
+  0%, 100% { transform: scaleY(0.45); opacity: 0.75; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+
+@keyframes setuDataStream {
+  0% { transform: translateX(-10%); opacity: 0; }
+  20% { opacity: 1; }
+  80% { opacity: 1; }
+  100% { transform: translateX(110%); opacity: 0; }
+}
+
+.animate-dash-flow {
+  stroke-dasharray: 8 6;
+  animation: setuDashFlow 1.6s linear infinite;
+}
+
+.animate-route-move {
+  animation: setuRouteMove 5.5s ease-in-out infinite alternate;
+}
+
+.animate-radar-ping {
+  animation: setuRadarPing 2.4s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+.animate-bar-wave {
+  transform-origin: bottom;
+  animation: setuBarWave 1.8s ease-in-out infinite;
+}
+
+.animate-data-stream {
+  animation: setuDataStream 2.4s ease-in-out infinite;
+}
+
+@keyframes setuTruckDrive {
+  0% { left: 0%; }
+  100% { left: calc(100% - 28px); }
+}
+
+@keyframes setuRoadFill {
+  0% { width: 0%; }
+  100% { width: 100%; }
+}
+
+.animate-truck-drive {
+  animation: setuTruckDrive 1.35s cubic-bezier(0.25, 0.8, 0.25, 1) forwards;
+}
+
+.animate-road-fill {
+  animation: setuRoadFill 1.35s cubic-bezier(0.25, 0.8, 0.25, 1) forwards;
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
 }

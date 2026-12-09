@@ -7,6 +7,7 @@ import Product from '../models/Product.js';
 import RestockRequest from '../models/RestockRequest.js';
 import Order from '../models/Order.js';
 import EmailLog from '../models/EmailLog.js';
+import { tenantFilter, resolveRequestTenantId } from '../utils/tenantScope.js';
 
 const router = express.Router();
 
@@ -38,6 +39,7 @@ router.post('/send-to-supplier', async (req, res) => {
 
     // Log email to DB for real-time tracking
     await EmailLog.create({
+      tenant_id: resolveRequestTenantId(req),
       recipient: supplierEmail,
       subject,
       emailType: emailType || 'supplier',
@@ -206,16 +208,18 @@ router.post('/shipment-notification', async (req, res) => {
 // @access  Admin/Manager
 router.get('/stats', async (req, res) => {
   try {
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
     const sentTodayCount = await EmailLog.countDocuments({
+      ...tFilter,
       createdAt: { $gte: today },
       status: 'sent'
     });
 
-    const totalLogs = await EmailLog.countDocuments();
-    const successfulLogs = await EmailLog.countDocuments({ status: 'sent' });
+    const totalLogs = await EmailLog.countDocuments(tFilter);
+    const successfulLogs = await EmailLog.countDocuments({ ...tFilter, status: 'sent' });
     const successRate = totalLogs > 0 ? Math.round((successfulLogs / totalLogs) * 100 * 10) / 10 : 100;
 
     const stats = {
@@ -241,8 +245,9 @@ router.get('/stats', async (req, res) => {
 router.get('/activity', async (req, res) => {
   try {
     const limit = parseInt(req.query.limit) || 50;
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
 
-    const logs = await EmailLog.find()
+    const logs = await EmailLog.find(tFilter)
       .sort({ createdAt: -1 })
       .limit(limit);
 

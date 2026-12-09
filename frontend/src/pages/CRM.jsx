@@ -11,11 +11,9 @@ import MetricCard from '../components/common/charts/MetricCard';
 import Button from '../components/common/ui/Button';
 import Input from '../components/common/forms/Input';
 import Badge from '../components/common/ui/Badge';
-import Alert from '../components/common/ui/Alert';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../components/common/ui/Table';
 import { LoadingSpinner } from '../components/common/ui/Spinner';
-import { Modal, ModalFooter } from '../components/common/ui/Modal';
-import Select from '../components/common/forms/Select';
+import toast from 'react-hot-toast';
 import { formatDate, formatRelativeTime } from '@/utils/dateUtils';
 import { LineChart, Line, BarChart, Bar, PieChart as RechartsPie, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import { crmAPI } from '../services/api/crmAPI';
@@ -24,8 +22,7 @@ import { llmQueryAPI } from '../services/api/llmQueryAPI';
 
 export const CRM = () => {
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [success, setSuccess] = useState(null);
+  const [syncing, setSyncing] = useState(false);
   const [accounts, setAccounts] = useState([]);
   const [leads, setLeads] = useState([]);
   const [opportunities, setOpportunities] = useState([]);
@@ -38,26 +35,6 @@ export const CRM = () => {
   const [aiQueryError, setAiQueryError] = useState(null);
   const [aiQueryHistory, setAiQueryHistory] = useState([]);
   const [aiQueryResult, setAiQueryResult] = useState(null);
-  const [showAddAccountModal, setShowAddAccountModal] = useState(false);
-  const [accountForm, setAccountForm] = useState({
-    name: '',
-    account_type: 'customer',
-    industry: '',
-    website: '',
-    phone: '',
-    email: '',
-    password: '',
-    billing_address: '',
-    city: '',
-    state: '',
-    country: '',
-    postal_code: '',
-    annual_revenue: '',
-    employee_count: '',
-    territory: '',
-    status: 'active',
-    lifecycle_stage: 'prospect',
-  });
   const [metrics, setMetrics] = useState({
     totalAccounts: 0,
     opportunities: 0,
@@ -84,10 +61,10 @@ export const CRM = () => {
   }, [leads]);
 
   // Fetch all CRM data
-  const fetchCRMData = useCallback(async () => {
+  const fetchCRMData = useCallback(async (isSync = false) => {
     try {
-      setLoading(true);
-      setError(null);
+      if (isSync) setSyncing(true);
+      else setLoading(true);
 
       // Fetch dashboard stats (MongoDB backend) for accurate overview metrics
       let dashboardStats = null;
@@ -207,14 +184,15 @@ export const CRM = () => {
 
     } catch (err) {
       console.error('Error fetching CRM data:', err);
-      setError(err.response?.data?.detail || err.message || 'Failed to load CRM data');
+      toast.error(err.response?.data?.detail || err.message || 'Failed to load CRM data');
     } finally {
       setLoading(false);
+      setSyncing(false);
     }
-  }, [activeTab]);
+  }, []);
 
   useEffect(() => {
-    fetchCRMData();
+    fetchCRMData(false);
   }, [fetchCRMData]);
 
   const getStageVariant = (stage) => {
@@ -465,10 +443,6 @@ export const CRM = () => {
             <Button variant="outline">
               <Filter className="h-4 w-4 mr-2" />
               Filter
-            </Button>
-            <Button onClick={() => setShowAddAccountModal(true)}>
-              <Plus className="h-4 w-4 mr-2" />
-              New Account
             </Button>
           </div>
         </div>
@@ -976,32 +950,12 @@ export const CRM = () => {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={fetchCRMData} className="bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-xs">
-            <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+          <Button variant="outline" size="sm" onClick={() => fetchCRMData(true)} disabled={syncing} className="bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-xs">
+            <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${syncing ? 'animate-spin' : ''}`} />
             Sync
-          </Button>
-          <Button onClick={() => setShowAddAccountModal(true)} size="sm" className="bg-blue-600 hover:bg-blue-700 text-white font-medium text-xs">
-            <Plus className="h-3.5 w-3.5 mr-1.5" />
-            New Account
           </Button>
         </div>
       </div>
-
-      {/* Error Alert */}
-      {error && (
-        <Alert variant="destructive" onClose={() => setError(null)}>
-          <AlertCircle className="h-4 w-4 mr-2" />
-          {error}
-        </Alert>
-      )}
-
-      {/* Success Alert */}
-      {success && (
-        <Alert variant="success" onClose={() => setSuccess(null)}>
-          <CheckCircle2 className="h-4 w-4 mr-2" />
-          {success}
-        </Alert>
-      )}
 
       {/* Tab Navigation - Enterprise Tab Bar */}
       <div className="flex items-center border-b border-slate-200 dark:border-slate-800 space-x-1">
@@ -1064,304 +1018,6 @@ export const CRM = () => {
 
       {/* Tab Content */}
       {renderTabContent()}
-
-      {/* Add Account Modal */}
-      <Modal
-        isOpen={showAddAccountModal}
-        title="Create New Account"
-        onClose={() => {
-          setShowAddAccountModal(false);
-          setAccountForm({
-            name: '',
-            account_type: 'customer',
-            industry: '',
-            website: '',
-            phone: '',
-            email: '',
-            password: '',
-            billing_address: '',
-            city: '',
-            state: '',
-            country: '',
-            postal_code: '',
-            annual_revenue: '',
-            employee_count: '',
-            territory: '',
-            status: 'active',
-            lifecycle_stage: 'prospect',
-          });
-        }}
-      >
-        <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-2">
-          {/* Essential Fields Section */}
-          <div className="space-y-4">
-            <div className="text-sm font-medium text-foreground mb-2">Essential Information</div>
-            
-            <Input
-              label="Account Name *"
-              value={accountForm.name}
-              onChange={(e) => setAccountForm({ ...accountForm, name: e.target.value })}
-              placeholder="Enter company name"
-              required
-            />
-            
-            <div className="grid grid-cols-2 gap-3">
-              <Select
-                label="Role"
-                value={accountForm.account_type}
-                onChange={(e) => setAccountForm({ ...accountForm, account_type: e.target.value })}
-                options={[
-                  { value: 'admin', label: 'Admin' },
-                  { value: 'customer', label: 'Customer' },
-                  { value: 'manager', label: 'Manager' },
-                ]}
-              />
-              <Select
-                label="Status"
-                value={accountForm.status}
-                onChange={(e) => setAccountForm({ ...accountForm, status: e.target.value })}
-                options={[
-                  { value: 'active', label: 'Active' },
-                  { value: 'inactive', label: 'Inactive' },
-                ]}
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <Input
-                label="Email*"
-                type="email"
-                value={accountForm.email}
-                onChange={(e) => setAccountForm({ ...accountForm, email: e.target.value })}
-                placeholder="contact@company.com"
-                required
-              />
-              <Input
-                label="Password*"
-                type="password"
-                value={accountForm.password}
-                onChange={(e) => setAccountForm({ ...accountForm, password: e.target.value })}
-                placeholder="Min 6 characters"
-                required
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <Input
-                label="Phone"
-                value={accountForm.phone}
-                onChange={(e) => setAccountForm({ ...accountForm, phone: e.target.value })}
-                placeholder="+1-555-0123"
-              />
-            </div>
-
-            <Input
-              label="Industry"
-              value={accountForm.industry}
-              onChange={(e) => setAccountForm({ ...accountForm, industry: e.target.value })}
-              placeholder="e.g., Technology, Healthcare, Finance"
-            />
-          </div>
-
-          {/* Additional Details Section - Compact */}
-          <div className="space-y-3 pt-2 border-t border-border">
-            <div className="text-sm font-medium text-foreground mb-2">Additional Details (Optional)</div>
-            
-            <Input
-              label="Website"
-              value={accountForm.website}
-              onChange={(e) => setAccountForm({ ...accountForm, website: e.target.value })}
-              placeholder="https://www.company.com"
-            />
-
-            <div className="grid grid-cols-2 gap-3">
-              <Input
-                label="Annual Revenue"
-                type="number"
-                value={accountForm.annual_revenue}
-                onChange={(e) => setAccountForm({ ...accountForm, annual_revenue: e.target.value })}
-                placeholder="5000000"
-              />
-              <Input
-                label="Employee Count"
-                type="number"
-                value={accountForm.employee_count}
-                onChange={(e) => setAccountForm({ ...accountForm, employee_count: e.target.value })}
-                placeholder="150"
-              />
-            </div>
-
-            <Input
-              label="Territory"
-              value={accountForm.territory}
-              onChange={(e) => setAccountForm({ ...accountForm, territory: e.target.value })}
-              placeholder="Sales territory"
-            />
-          </div>
-
-          {/* Address Section - Compact */}
-          <div className="space-y-3 pt-2 border-t border-border">
-            <div className="text-sm font-medium text-foreground mb-2">Address (Optional)</div>
-            
-            <Input
-              label="Street Address"
-              value={accountForm.billing_address}
-              onChange={(e) => setAccountForm({ ...accountForm, billing_address: e.target.value })}
-              placeholder="123 Business Street"
-            />
-            
-            <div className="grid grid-cols-3 gap-3">
-              <Input
-                label="City"
-                value={accountForm.city}
-                onChange={(e) => setAccountForm({ ...accountForm, city: e.target.value })}
-                placeholder="City"
-              />
-              <Input
-                label="State"
-                value={accountForm.state}
-                onChange={(e) => setAccountForm({ ...accountForm, state: e.target.value })}
-                placeholder="State"
-              />
-              <Input
-                label="Postal Code"
-                value={accountForm.postal_code}
-                onChange={(e) => setAccountForm({ ...accountForm, postal_code: e.target.value })}
-                placeholder="12345"
-              />
-            </div>
-
-            <Input
-              label="Country"
-              value={accountForm.country}
-              onChange={(e) => setAccountForm({ ...accountForm, country: e.target.value })}
-              placeholder="Country"
-            />
-          </div>
-        </div>
-        <ModalFooter>
-          <Button
-            variant="outline"
-            onClick={() => {
-              setShowAddAccountModal(false);
-              setAccountForm({
-                name: '',
-                account_type: 'customer',
-                industry: '',
-                website: '',
-                phone: '',
-                email: '',
-                password: '',
-                billing_address: '',
-                city: '',
-                state: '',
-                country: '',
-                postal_code: '',
-                annual_revenue: '',
-                employee_count: '',
-                territory: '',
-                status: 'active',
-                lifecycle_stage: 'prospect',
-              });
-            }}
-          >
-            Cancel
-          </Button>
-          <Button
-            onClick={async () => {
-              try {
-                setLoading(true);
-                setError(null);
-                setSuccess(null);
-                
-                if (!accountForm.name || !accountForm.name.trim()) {
-                  setError('Account name is required');
-                  setLoading(false);
-                  return;
-                }
-
-                const accountData = {
-                  name: accountForm.name.trim(),
-                  account_type: accountForm.account_type || 'customer',
-                  industry: accountForm.industry?.trim() || null,
-                  website: accountForm.website?.trim() || null,
-                  phone: accountForm.phone?.trim() || null,
-                  email: accountForm.email?.trim() || null,
-                  password: accountForm.password?.trim() || null,
-                  billing_address: accountForm.billing_address?.trim() || null,
-                  city: accountForm.city?.trim() || null,
-                  state: accountForm.state?.trim() || null,
-                  country: accountForm.country?.trim() || null,
-                  postal_code: accountForm.postal_code?.trim() || null,
-                  annual_revenue: accountForm.annual_revenue ? parseFloat(accountForm.annual_revenue) : null,
-                  employee_count: accountForm.employee_count ? parseInt(accountForm.employee_count) : null,
-                  territory: accountForm.territory?.trim() || null,
-                  status: accountForm.status || 'active',
-                  lifecycle_stage: accountForm.lifecycle_stage || 'prospect',
-                };
-
-                const response = await crmAPI.createAccount(accountData);
-                
-                if (response && response.data) {
-                  setSuccess('Account created successfully!');
-                  setShowAddAccountModal(false);
-                  
-                  // Reset form
-                  setAccountForm({
-                    name: '',
-                    account_type: 'customer',
-                    industry: '',
-                    website: '',
-                    phone: '',
-                    email: '',
-                    password: '',
-                    billing_address: '',
-                    city: '',
-                    state: '',
-                    country: '',
-                    postal_code: '',
-                    annual_revenue: '',
-                    employee_count: '',
-                    territory: '',
-                    status: 'active',
-                    lifecycle_stage: 'prospect',
-                  });
-                  
-                  // Refresh data
-                  await fetchCRMData();
-                  
-                  // Clear success message after 3 seconds
-                  setTimeout(() => {
-                    setSuccess(null);
-                  }, 3000);
-                } else {
-                  throw new Error('Unexpected response from server');
-                }
-              } catch (err) {
-                console.error('Error creating account:', err);
-                const backendErrors = err.response?.data?.errors;
-                const firstFieldError = Array.isArray(backendErrors) && backendErrors.length > 0
-                  ? backendErrors.map(e => e.message).join(', ')
-                  : null;
-                const errorMessage = firstFieldError || err.response?.data?.message || err.response?.data?.detail || err.message || 'Failed to create account. Please try again.';
-                setError(errorMessage);
-              } finally {
-                setLoading(false);
-              }
-            }}
-            disabled={loading || !accountForm.name?.trim() || !accountForm.email?.trim() || !accountForm.password?.trim()}
-          >
-            {loading ? (
-              <>
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                Creating...
-              </>
-            ) : (
-              'Create Account'
-            )}
-          </Button>
-        </ModalFooter>
-      </Modal>
     </div>
   );
 };

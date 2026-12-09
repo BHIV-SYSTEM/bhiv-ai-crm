@@ -1,7 +1,13 @@
 import mongoose from 'mongoose';
-import { RESTOCK_STATUS } from '../config/constants.js';
+import { RESTOCK_STATUS, DEFAULT_TENANT_ID } from '../config/constants.js';
 
 const restockRequestSchema = new mongoose.Schema({
+  tenant_id: {
+    type: String,
+    default: DEFAULT_TENANT_ID,
+    index: true,
+    trim: true
+  },
   productId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Product',

@@ -5,6 +5,7 @@ import User from '../models/User.js';
 import { protect } from '../middleware/auth.js';
 import { isAdminOrManager } from '../middleware/authorize.js';
 import { HTTP_STATUS, USER_ROLES } from '../config/constants.js';
+import { tenantFilter, resolveRequestTenantId } from '../utils/tenantScope.js';
 
 const router = express.Router();
 
@@ -19,7 +20,8 @@ router.use(isAdminOrManager);
 router.get('/', async (req, res) => {
   try {
     const { status } = req.query;
-    let query = {};
+    const tIdFilter = tenantFilter(req, { field: 'tenantId', allowAllForSuperAdmin: true });
+    let query = { ...tIdFilter };
 
     if (status === 'pending') {
       query.$or = [
@@ -47,17 +49,20 @@ function formatTaskForReview(taskDoc) {
 
     const formattedTasks = tasks.map(formatTaskForReview);
 
-    const totalCount = await FieldAgentTask.countDocuments();
+    const totalCount = await FieldAgentTask.countDocuments(tIdFilter);
     const pendingCount = await FieldAgentTask.countDocuments({
+      ...tIdFilter,
       $or: [
         { state: { $in: ['PROOF_SUBMITTED', 'REVIEW_REQUIRED', 'ARRIVED'] } },
         { 'proof.reviewState': 'REVIEW_REQUIRED' },
       ],
     });
     const verifiedCount = await FieldAgentTask.countDocuments({
+      ...tIdFilter,
       state: { $in: ['VERIFIED', 'COMPLETED'] },
     });
     const rejectedCount = await FieldAgentTask.countDocuments({
+      ...tIdFilter,
       state: 'REJECTED',
     });
 
@@ -87,7 +92,8 @@ function formatTaskForReview(taskDoc) {
  */
 router.get('/agents', async (req, res) => {
   try {
-    const agents = await User.find({ role: USER_ROLES.FIELD_AGENT })
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
+    const agents = await User.find({ role: USER_ROLES.FIELD_AGENT, ...tFilter })
       .select('name email role tenant_id')
       .lean();
 
@@ -127,10 +133,11 @@ router.post('/tasks', async (req, res) => {
       });
     }
 
-    // Resolve or validate the assigned agent
+    const reqTenant = resolveRequestTenantId(req);
+    // Resolve or validate the assigned agent within this company
     let targetAgentId = assignedAgentId;
     if (!targetAgentId) {
-      const defaultAgent = await User.findOne({ role: USER_ROLES.FIELD_AGENT });
+      const defaultAgent = await User.findOne({ role: USER_ROLES.FIELD_AGENT, tenant_id: reqTenant });
       if (defaultAgent) {
         targetAgentId = defaultAgent._id;
       } else {
@@ -150,7 +157,7 @@ router.post('/tasks', async (req, res) => {
 
     const newTask = await FieldAgentTask.create({
       taskId: generatedTaskId,
-      tenantId: req.user.tenant_id || 'tenant_sampada_001',
+      tenantId: reqTenant,
       assignedAgentId: targetAgentId,
       store: {
         storeId: generatedStoreId,

@@ -115,33 +115,29 @@ export async function removeUserPushSubscription({ userId, endpoint }) {
 }
 
 /**
- * Persist in-app Notifications and send Web Push notifications to all active Admins & Managers.
+ * Persist in-app Notifications and send Web Push notifications to specific users.
  * Never throws so primary API actions remain reliable.
  */
-export async function notifyAdminsAndManagers({
+export async function notifyUsers({
+  userIds = [],
+  tenantId = null,
   type = 'system',
   level = 'info',
   title,
   body,
   data = {},
-  url = '/salesman-tracking',
+  url = '/notifications',
   tag = null,
 }) {
   try {
     if (mongoose.connection.readyState !== 1) return;
 
-    const staffUsers = await User.find({
-      role: { $in: [USER_ROLES.ADMIN, USER_ROLES.MANAGER] },
-      isActive: true,
-    })
-      .select('_id')
-      .lean();
-
-    const staffIds = staffUsers.map((u) => u._id);
-    if (staffIds.length === 0) return;
+    const targetIds = [...new Set((userIds || []).filter(Boolean).map((id) => String(id)))];
+    if (targetIds.length === 0) return;
 
     // 1. Save in-app operational notifications
-    await Notification.notifyUsers(staffIds, {
+    await Notification.notifyUsers(targetIds, {
+      ...(tenantId ? { tenant_id: tenantId } : {}),
       type,
       level,
       title,
@@ -155,7 +151,7 @@ export async function notifyAdminsAndManagers({
     // 2. Dispatch real Web Push notifications to subscribed devices/phones
     await ensureVapidKeys();
     const subscriptions = await PushSubscription.find({
-      userId: { $in: staffIds },
+      userId: { $in: targetIds },
       isActive: true,
     });
 
@@ -197,6 +193,54 @@ export async function notifyAdminsAndManagers({
         }
       })
     );
+  } catch (err) {
+    console.warn('notifyUsers failed:', err?.message || err);
+  }
+}
+
+/**
+ * Persist in-app Notifications and send Web Push notifications to all active Admins & Managers.
+ * Never throws so primary API actions remain reliable.
+ */
+export async function notifyAdminsAndManagers({
+  type = 'system',
+  level = 'info',
+  title,
+  body,
+  data = {},
+  url = '/salesman-tracking',
+  tag = null,
+  tenantId = null,
+}) {
+  try {
+    if (mongoose.connection.readyState !== 1) return;
+
+    const userFilter = {
+      role: { $in: [USER_ROLES.ADMIN, USER_ROLES.MANAGER] },
+      isActive: true,
+    };
+    if (tenantId) {
+      userFilter.tenant_id = tenantId;
+    }
+
+    const staffUsers = await User.find(userFilter)
+      .select('_id')
+      .lean();
+
+    const staffIds = staffUsers.map((u) => u._id);
+    if (staffIds.length === 0) return;
+
+    await notifyUsers({
+      userIds: staffIds,
+      tenantId,
+      type,
+      level,
+      title,
+      body,
+      data,
+      url,
+      tag,
+    });
   } catch (err) {
     console.warn('notifyAdminsAndManagers failed:', err?.message || err);
   }

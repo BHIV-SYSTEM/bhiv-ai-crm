@@ -61,6 +61,7 @@ export const fieldAgentReviewerAuth = async (req, res, next) => {
     }
 
     if (
+      user.role !== USER_ROLES.SUPER_ADMIN &&
       user.role !== USER_ROLES.ADMIN &&
       user.role !== USER_ROLES.MANAGER
     ) {

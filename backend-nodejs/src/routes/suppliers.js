@@ -5,6 +5,7 @@ import mongoose from 'mongoose';
 import { protect } from '../middleware/auth.js';
 import { denyPortalRoles } from '../middleware/authorize.js';
 import { HTTP_STATUS } from '../config/constants.js';
+import { tenantFilter, resolveRequestTenantId, canAccessTenantDoc } from '../utils/tenantScope.js';
 
 const router = express.Router();
 
@@ -18,12 +19,14 @@ router.use(denyPortalRoles);
 // @access  Private
 router.get('/', async (req, res) => {
   try {
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
     // Get all suppliers from the Suppliers collection
-    const suppliers = await Supplier.find().sort({ name: 1 });
+    const suppliers = await Supplier.find(tFilter).sort({ name: 1 });
 
     // Also get unique suppliers from products (for backwards compatibility)
-    const products = await Product.find({ 
-      'supplier.name': { $exists: true, $ne: '' } 
+    const products = await Product.find({
+      ...tFilter,
+      'supplier.name': { $exists: true, $ne: '' }
     }).select('supplier');
 
     // Extract unique suppliers from products
@@ -102,9 +105,12 @@ router.post('/', async (req, res) => {
       });
     }
 
-    // Check if supplier already exists
-    const existingSupplier = await Supplier.findOne({ 
-      name: { $regex: new RegExp(`^${name}$`, 'i') } 
+    const supplierTenant = resolveRequestTenantId(req);
+
+    // Check if supplier already exists within this company
+    const existingSupplier = await Supplier.findOne({
+      tenant_id: supplierTenant,
+      name: { $regex: new RegExp(`^${name}$`, 'i') }
     });
 
     if (existingSupplier) {
@@ -116,6 +122,7 @@ router.post('/', async (req, res) => {
 
     // Create new supplier
     const supplier = await Supplier.create({
+      tenant_id: supplierTenant,
       name,
       email: email || '',
       phone: phone || '',
@@ -194,9 +201,16 @@ router.put('/:id', async (req, res) => {
         message: 'Supplier not found'
       });
     }
+    if (!canAccessTenantDoc(req, supplier)) {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        message: 'Forbidden: supplier belongs to another company'
+      });
+    }
 
-    // Check if name is being changed to an existing one
-    const existingSupplier = await Supplier.findOne({ 
+    // Check if name is being changed to an existing one in the same company
+    const existingSupplier = await Supplier.findOne({
+      tenant_id: supplier.tenant_id,
       name: { $regex: new RegExp(`^${name}$`, 'i') },
       _id: { $ne: id }
     });
@@ -276,9 +290,16 @@ router.delete('/:id', async (req, res) => {
         message: 'Supplier not found'
       });
     }
+    if (!canAccessTenantDoc(req, supplier)) {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        message: 'Forbidden: supplier belongs to another company'
+      });
+    }
 
-    // Check if supplier is referenced in any products
+    // Check if supplier is referenced in any products of this company
     const productsWithSupplier = await Product.find({
+      tenant_id: supplier.tenant_id,
       'supplier.name': { $regex: new RegExp(`^${supplier.name}$`, 'i') }
     });
 
@@ -310,8 +331,10 @@ router.delete('/:id', async (req, res) => {
 // @access  Private
 router.get('/stats', async (req, res) => {
   try {
-    const products = await Product.find({ 
-      'supplier.name': { $exists: true, $ne: '' } 
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
+    const products = await Product.find({
+      ...tFilter,
+      'supplier.name': { $exists: true, $ne: '' }
     }).select('supplier stockQuantity');
 
     const supplierStats = {};

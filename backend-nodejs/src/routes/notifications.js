@@ -7,6 +7,7 @@ import {
   removeUserPushSubscription,
   notifyAdminsAndManagers,
 } from '../services/pushNotificationService.js';
+import { resolveRequestTenantId } from '../utils/tenantScope.js';
 
 /**
  * /api/notifications — SETU operational inbox (orders, shipping, invoices).
@@ -137,6 +138,7 @@ router.post('/push-unsubscribe', async (req, res) => {
 router.post('/test-push', async (req, res) => {
   try {
     await notifyAdminsAndManagers({
+      tenantId: resolveRequestTenantId(req),
       type: 'system',
       level: 'info',
       title: 'SETU Phone Alerts Active',

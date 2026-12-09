@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { randomUUID } from 'crypto';
 import { body } from 'express-validator';
 import User from '../models/User.js';
+import Company from '../models/Company.js';
 import { generateToken, protect } from '../middleware/auth.js';
 import { denyPortalRoles } from '../middleware/authorize.js';
 import { validate } from '../middleware/validate.js';
@@ -33,6 +34,7 @@ const SSO_TICKET_TTL_MS = 60 * 1000;
  * ARTHA's companyScope then isolates every account's data automatically.
  */
 const ARTHA_ROLE_FOR_SETU = {
+  [USER_ROLES.SUPER_ADMIN]: 'sub_admin',
   [USER_ROLES.ADMIN]: 'sub_admin',
   [USER_ROLES.MANAGER]: 'viewer',
 };
@@ -235,6 +237,20 @@ router.post('/login', [
       });
     }
 
+    // Check if user's company workspace is active
+    let companyDoc = null;
+    if (user.role !== USER_ROLES.SUPER_ADMIN && user.tenant_id) {
+      companyDoc = await Company.findOne({ tenant_id: user.tenant_id })
+        .select('name code tenant_id isActive')
+        .lean();
+      if (companyDoc && !companyDoc.isActive) {
+        return res.status(HTTP_STATUS.FORBIDDEN).json({
+          success: false,
+          message: `Company workspace "${companyDoc.name}" is suspended. Contact Super Admin.`
+        });
+      }
+    }
+
     // Check password
     const isPasswordValid = await user.comparePassword(password);
 
@@ -250,12 +266,17 @@ router.post('/login', [
     await user.save();
 
     const token = generateToken(user._id);
+    const publicUser = user.toPublicJSON();
+    if (companyDoc) {
+      publicUser.companyName = companyDoc.name;
+      publicUser.companyCode = companyDoc.code;
+    }
 
     res.json({
       success: true,
       message: 'Login successful',
       data: {
-        user: user.toPublicJSON(),
+        user: publicUser,
         token
       }
     });
@@ -293,10 +314,15 @@ router.post('/login', [
 // @access  Private
 router.get('/me', protect, async (req, res) => {
   try {
+    const publicUser = req.user.toPublicJSON();
+    if (req.company) {
+      publicUser.companyName = req.company.name;
+      publicUser.companyCode = req.company.code;
+    }
     res.json({
       success: true,
       data: {
-        user: req.user.toPublicJSON()
+        user: publicUser
       }
     });
   } catch (error) {

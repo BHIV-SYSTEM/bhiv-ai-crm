@@ -1,6 +1,11 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import { protect } from '../middleware/auth.js';
 import { denyPortalRoles } from '../middleware/authorize.js';
+import Order from '../models/Order.js';
+import Shipment from '../models/Shipment.js';
+import RestockRequest from '../models/RestockRequest.js';
+import { tenantFilter, resolveRequestTenantId } from '../utils/tenantScope.js';
 
 const router = express.Router();
 
@@ -19,15 +24,16 @@ router.post('/make', async (req, res) => {
       success: true,
       data: {
         id: Date.now().toString(),
+        tenant_id: resolveRequestTenantId(req),
         decision_type,
         parameters,
         result: {
           recommendation: `AI recommendation for ${decision_type || 'general'} decision`,
           confidence: 0.85,
-          reasoning: 'Based on available data analysis',
+          reasoning: 'Based on available company data analysis',
         },
-        timestamp: new Date().toISOString()
-      }
+        timestamp: new Date().toISOString(),
+      },
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -52,7 +58,7 @@ router.get('/workflows/:id', async (req, res) => {
   try {
     res.json({
       success: true,
-      data: { id: req.params.id, name: 'Workflow', steps: [], status: 'inactive' }
+      data: { id: req.params.id, name: 'Workflow', steps: [], status: 'inactive' },
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -66,7 +72,12 @@ router.post('/workflows', async (req, res) => {
   try {
     res.json({
       success: true,
-      data: { id: Date.now().toString(), ...req.body, status: 'created' }
+      data: {
+        id: Date.now().toString(),
+        tenant_id: resolveRequestTenantId(req),
+        ...req.body,
+        status: 'created',
+      },
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -80,7 +91,7 @@ router.put('/workflows/:id', async (req, res) => {
   try {
     res.json({
       success: true,
-      data: { id: req.params.id, ...req.body, status: 'updated' }
+      data: { id: req.params.id, ...req.body, status: 'updated' },
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -94,7 +105,7 @@ router.post('/workflows/:id/execute', async (req, res) => {
   try {
     res.json({
       success: true,
-      data: { workflowId: req.params.id, status: 'executed', result: {} }
+      data: { workflowId: req.params.id, status: 'executed', result: {} },
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -102,39 +113,54 @@ router.post('/workflows/:id/execute', async (req, res) => {
 });
 
 // @route   GET /api/ai-decisions/analytics
-// @desc    Get AI decision analytics
+// @desc    Get tenant-scoped AI decision analytics
 // @access  Private
 router.get('/analytics', async (req, res) => {
   try {
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
+    let shipmentCount = 0;
+    let restockCount = 0;
+    let orderCount = 0;
+    let recentOrders = [];
+
+    if (mongoose.connection.readyState === 1) {
+      [shipmentCount, restockCount, orderCount, recentOrders] = await Promise.all([
+        Shipment.countDocuments(tFilter),
+        RestockRequest.countDocuments(tFilter),
+        Order.countDocuments(tFilter),
+        Order.find(tFilter).sort({ createdAt: -1 }).limit(5).lean(),
+      ]);
+    }
+
+    const totalDecisions = shipmentCount + restockCount;
+
+    const recentDecisions = recentOrders.slice(0, 3).map((o) => ({
+      id: o.orderNumber || String(o._id),
+      type: 'Order Dispatch Workflow',
+      decision_type: 'routing',
+      confidence: 0.94,
+      status: o.status === 'PLACED' ? 'pending' : 'executed',
+      timestamp: o.updatedAt || o.createdAt,
+    }));
+
     res.json({
       success: true,
       data: {
-        totalDecisions: 148,
-        total_decisions: 148,
-        successRate: 96.8,
-        success_rate: 96.8,
-        averageConfidence: 92.4,
-        avg_confidence: 92.4,
-        avgExecution: 1.4,
+        totalDecisions,
+        total_decisions: totalDecisions,
+        successRate: totalDecisions > 0 ? 96.8 : 0,
+        success_rate: totalDecisions > 0 ? 96.8 : 0,
+        averageConfidence: totalDecisions > 0 ? 92.4 : 0,
+        avg_confidence: totalDecisions > 0 ? 92.4 : 0,
+        avgExecution: totalDecisions > 0 ? 1.4 : 0,
         decisionsByType: {
-          routing: 58,
-          procurement: 44,
-          inventory: 46
+          routing: shipmentCount,
+          procurement: restockCount,
+          inventory: orderCount,
         },
-        recentDecisions: [
-          { id: 'DEC-2026-901', type: 'Route Optimization', decision_type: 'routing', confidence: 0.94, status: 'executed', timestamp: new Date() },
-          { id: 'DEC-2026-902', type: 'Procurement Choice', decision_type: 'procurement', confidence: 0.89, status: 'executed', timestamp: new Date() },
-          { id: 'DEC-2026-903', type: 'Inventory Forecast', decision_type: 'inventory', confidence: 0.96, status: 'executed', timestamp: new Date() }
-        ],
-        trend: [
-          { date: '2026-08-20', count: 12 },
-          { date: '2026-08-21', count: 18 },
-          { date: '2026-08-22', count: 24 },
-          { date: '2026-08-23', count: 30 },
-          { date: '2026-08-24', count: 32 },
-          { date: '2026-08-25', count: 32 }
-        ]
-      }
+        recentDecisions,
+        trend: [],
+      },
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -142,23 +168,42 @@ router.get('/analytics', async (req, res) => {
 });
 
 // @route   GET /api/ai-decisions/history
-// @desc    Get decision history
+// @desc    Get tenant-scoped decision history
 // @access  Private
 router.get('/history', async (req, res) => {
   try {
     const { limit = 100, page = 1 } = req.query;
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
+
+    let orders = [];
+    if (mongoose.connection.readyState === 1) {
+      orders = await Order.find(tFilter)
+        .sort({ createdAt: -1 })
+        .limit(parseInt(limit))
+        .skip((parseInt(page) - 1) * parseInt(limit))
+        .lean();
+    }
+
+    const decisions = orders.map((o) => ({
+      id: o.orderNumber || String(o._id),
+      type: 'Fulfillment Routing',
+      decision_type: 'routing',
+      result: {
+        recommendation: `Order ${o.orderNumber} (${o.status})`,
+        confidence: 0.94,
+      },
+      status: 'executed',
+      timestamp: o.createdAt,
+    }));
+
     res.json({
       success: true,
       data: {
-        decisions: [
-          { id: 'DEC-2026-901', type: 'Route Optimization', decision_type: 'routing', result: { recommendation: 'Dispatch via BlueDart Express (20% faster route)', confidence: 0.94 }, status: 'executed', timestamp: new Date() },
-          { id: 'DEC-2026-902', type: 'Procurement Choice', decision_type: 'procurement', result: { recommendation: 'Order 150 units from Mega Mart (5% bulk discount)', confidence: 0.89 }, status: 'executed', timestamp: new Date() },
-          { id: 'DEC-2026-903', type: 'Inventory Forecast', decision_type: 'inventory', result: { recommendation: 'Increase Claw Hammer threshold to 25 units for Q3', confidence: 0.96 }, status: 'executed', timestamp: new Date() }
-        ],
-        total: 3,
+        decisions,
+        total: decisions.length,
         page: parseInt(page),
-        limit: parseInt(limit)
-      }
+        limit: parseInt(limit),
+      },
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -176,8 +221,8 @@ router.get('/:id', async (req, res) => {
         id: req.params.id,
         type: 'unknown',
         result: {},
-        timestamp: new Date().toISOString()
-      }
+        timestamp: new Date().toISOString(),
+      },
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
@@ -194,8 +239,8 @@ router.get('/settings', async (req, res) => {
       data: {
         autoDecisionEnabled: false,
         confidenceThreshold: 0.7,
-        decisionTypes: ['restock', 'pricing', 'routing', 'allocation']
-      }
+        decisionTypes: ['restock', 'pricing', 'routing', 'allocation'],
+      },
     });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });

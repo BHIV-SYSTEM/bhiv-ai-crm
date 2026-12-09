@@ -31,6 +31,7 @@ export const ROUTES = {
   REPORTS: '/reports',
   SETTINGS: '/settings',
   USERS: '/users',
+  COMPANIES: '/companies',
   SHOWCASE: '/showcase',
   AI_QUERY: '/ai-query',
   BRIGHT_CONNECTION: '/bright-connection',

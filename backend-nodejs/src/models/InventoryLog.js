@@ -1,7 +1,13 @@
 import mongoose from 'mongoose';
-import { INVENTORY_CHANGE_TYPE } from '../config/constants.js';
+import { INVENTORY_CHANGE_TYPE, DEFAULT_TENANT_ID } from '../config/constants.js';
 
 const inventoryLogSchema = new mongoose.Schema({
+  tenant_id: {
+    type: String,
+    default: DEFAULT_TENANT_ID,
+    index: true,
+    trim: true
+  },
   productId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Product',

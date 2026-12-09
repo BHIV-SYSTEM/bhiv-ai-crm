@@ -1,7 +1,8 @@
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import User from '../models/User.js';
-import { HTTP_STATUS } from '../config/constants.js';
+import Company from '../models/Company.js';
+import { HTTP_STATUS, USER_ROLES } from '../config/constants.js';
 
 export const protect = async (req, res, next) => {
   try {
@@ -64,6 +65,26 @@ export const protect = async (req, res, next) => {
           success: false,
           message: 'User account is deactivated'
         });
+      }
+
+      // Enforce active company status for non-super-admin users
+      if (
+        mongoose.connection.readyState === 1 &&
+        req.user.role !== USER_ROLES.SUPER_ADMIN &&
+        req.user.tenant_id
+      ) {
+        const company = await Company.findOne({ tenant_id: req.user.tenant_id })
+          .select('name code tenant_id isActive')
+          .lean();
+        if (company && !company.isActive) {
+          return res.status(HTTP_STATUS.FORBIDDEN).json({
+            success: false,
+            message: `Company workspace "${company.name}" is currently suspended. Contact Super Admin.`
+          });
+        }
+        if (company) {
+          req.company = company;
+        }
       }
 
       next();

@@ -1,12 +1,18 @@
 import mongoose from 'mongoose';
+import { DEFAULT_TENANT_ID } from '../config/constants.js';
 
 const supplierSchema = new mongoose.Schema(
   {
+    tenant_id: {
+      type: String,
+      default: DEFAULT_TENANT_ID,
+      index: true,
+      trim: true
+    },
     name: {
       type: String,
       required: [true, 'Supplier name is required'],
-      trim: true,
-      unique: true
+      trim: true
     },
     email: {
       type: String,
@@ -52,6 +58,7 @@ const supplierSchema = new mongoose.Schema(
 );
 
 // Add index for faster queries
+supplierSchema.index({ tenant_id: 1, name: 1 }, { unique: true });
 supplierSchema.index({ name: 1 });
 supplierSchema.index({ isActive: 1 });
 

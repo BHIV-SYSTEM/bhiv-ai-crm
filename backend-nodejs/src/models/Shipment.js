@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { DEFAULT_TENANT_ID } from '../config/constants.js';
 
 /**
  * Shipment model — the single source of truth for delivery tracking.
@@ -18,6 +19,7 @@ import mongoose from 'mongoose';
  * `events` is the append-only audit trail rendered as the tracking timeline.
  */
 const shipmentSchema = new mongoose.Schema({
+  tenant_id: { type: String, default: DEFAULT_TENANT_ID, index: true, trim: true },
   shipment_id: { type: String, required: true },
   tracking_number: { type: String, required: true },
   order_id: { type: String, required: true, index: true },

@@ -100,15 +100,21 @@ function validateIdentity(agentId, tenantId) {
   }
 }
 
+function adminTaskScope(tenantId, role) {
+  if (role === 'super_admin') {
+    return tenantId && tenantId !== 'platform_superadmin' ? { tenantId } : {};
+  }
+  if (tenantId === 'tenant_sampada_001') {
+    return { $or: [{ tenantId }, { tenantId: 'tenant_bright_connection' }] };
+  }
+  return { tenantId };
+}
+
 async function findOwnedTask(taskId, agentId, tenantId, role = null) {
-  if (role === 'admin' || role === 'manager') {
+  if (role === 'super_admin' || role === 'admin' || role === 'manager') {
     return FieldAgentTask.findOne({
       taskId: String(taskId),
-      $or: [
-        { tenantId },
-        { tenantId: 'tenant_sampada_001' },
-        { tenantId: 'tenant_bright_connection' },
-      ],
+      ...adminTaskScope(tenantId, role),
     });
   }
 
@@ -123,14 +129,8 @@ export async function listPersistentAgentTasks({ agentId, tenantId, role = null 
   ensureDatabaseAvailable();
   validateIdentity(agentId, tenantId);
 
-  const query = (role === 'admin' || role === 'manager')
-    ? {
-        $or: [
-          { tenantId },
-          { tenantId: 'tenant_sampada_001' },
-          { tenantId: 'tenant_bright_connection' },
-        ],
-      }
+  const query = (role === 'super_admin' || role === 'admin' || role === 'manager')
+    ? adminTaskScope(tenantId, role)
     : {
         assignedAgentId: new mongoose.Types.ObjectId(agentId),
         tenantId,

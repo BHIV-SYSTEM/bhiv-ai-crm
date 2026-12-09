@@ -2,6 +2,7 @@ import express from 'express';
 import multer from 'multer';
 import { randomUUID } from 'node:crypto';
 import SalesmanVisit from '../models/SalesmanVisit.js';
+import User from '../models/User.js';
 import { salesmanAuth } from '../middleware/salesmanAuth.js';
 import { storeProofImage, deleteProofImage } from '../services/fieldAgent/proofStorageService.js';
 import {
@@ -10,8 +11,12 @@ import {
   findPdfShopById,
   evaluateSalesmanGeofence,
   buildShopLedgerSummary,
+  filterShopsForSalesman,
+  findNearbyShopsWithinRadius,
+  resolveNearestAreaLabel,
 } from '../services/salesmanService.js';
-import { notifyAdminsAndManagers } from '../services/pushNotificationService.js';
+import { notifyAdminsAndManagers, notifyUsers } from '../services/pushNotificationService.js';
+import { resolveRequestTenantId, isSuperAdminUser } from '../utils/tenantScope.js';
 
 const router = express.Router();
 
@@ -56,13 +61,21 @@ function formatINR(amount) {
   return `₹${Number(amount || 0).toLocaleString('en-IN')}`;
 }
 
-async function findOwnedVisit(visitId, user) {
-  if (['admin', 'manager'].includes(user.role)) {
+async function findOwnedVisit(visitId, req) {
+  const user = req.user;
+  if (isSuperAdminUser(user)) {
     return SalesmanVisit.findOne({ visitId: String(visitId) });
+  }
+  if (['admin', 'manager'].includes(user.role)) {
+    return SalesmanVisit.findOne({
+      visitId: String(visitId),
+      tenantId: resolveRequestTenantId(req),
+    });
   }
   return SalesmanVisit.findOne({
     visitId: String(visitId),
     salesmanId: user._id,
+    tenantId: resolveRequestTenantId(req),
   });
 }
 
@@ -74,17 +87,31 @@ async function findOwnedVisit(visitId, user) {
  */
 router.get('/shops', async (req, res) => {
   try {
-    const { shops, metadata, reportId } = await getPdfShopsList();
+    const tenantId = resolveRequestTenantId(req);
+    const { shops: allShops, metadata, reportId } = await getPdfShopsList(tenantId);
+    const shops = filterShopsForSalesman(allShops, req.user);
 
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
 
-    const myTodayVisits = await SalesmanVisit.find({
-      salesmanId: req.user._id,
-      createdAt: { $gte: startOfToday },
-    })
-      .sort({ createdAt: -1 })
-      .lean();
+    const [myTodayVisits, allTenantVisits] = await Promise.all([
+      SalesmanVisit.find({
+        salesmanId: req.user._id,
+        tenantId,
+        createdAt: { $gte: startOfToday },
+      })
+        .sort({ createdAt: -1 })
+        .lean(),
+      SalesmanVisit.find({ tenantId }).select('shopId payments').lean(),
+    ]);
+
+    const collectedByShop = new Map();
+    for (const v of allTenantVisits) {
+      const paid = (v.payments || []).reduce((sum, p) => sum + Number(p.amount || 0), 0);
+      if (paid > 0 && v.shopId) {
+        collectedByShop.set(v.shopId, (collectedByShop.get(v.shopId) || 0) + paid);
+      }
+    }
 
     const latestVisitByShop = new Map();
     for (const v of myTodayVisits) {
@@ -95,6 +122,11 @@ router.get('/shops', async (req, res) => {
 
     const sanitizedShops = shops.map((s) => {
       const activeVisit = latestVisitByShop.get(s.id) || latestVisitByShop.get(s.code) || null;
+      const collected =
+        (collectedByShop.get(s.id) || 0) +
+        (s.code && s.code !== s.id ? collectedByShop.get(s.code) || 0 : 0);
+      const initialOutstanding = Number(s.outstanding || 0);
+      const liveOutstanding = Math.max(0, Number((initialOutstanding - collected).toFixed(2)));
       return {
         shopId: s.id,
         code: s.code,
@@ -103,6 +135,8 @@ router.get('/shops', async (req, res) => {
         address: s.address,
         phone: s.phone,
         owner: s.owner,
+        outstandingAmount: liveOutstanding,
+        overdueAmount: Number(s.overdue || 0),
         geofence: {
           lat: s.geofence.lat,
           lng: s.geofence.lng,
@@ -112,7 +146,7 @@ router.get('/shops', async (req, res) => {
         activeVisitId: activeVisit?.visitId || null,
         activeVisitStatus: activeVisit?.status || null,
         lastCheckedInAt: activeVisit?.checkIn?.checkedInAt || null,
-        // Financial details are unlocked via /visits/:visitId/ledger only after check-in
+        // Detailed bills & transactions remain unlocked via /visits/:visitId/ledger only after check-in
         ledgerUnlocked: Boolean(activeVisit),
       };
     });
@@ -122,7 +156,11 @@ router.get('/shops', async (req, res) => {
       reportId,
       company: metadata?.company_name || 'Bright Connections',
       radiusMeters: SALESMAN_GEOFENCE_RADIUS_METERS,
+      assignedAreas: req.user.assignedAreas || [],
+      territoryLocation: req.user.territoryLocation || null,
+      dutyStatus: req.user.dutyStatus || { isOnDuty: true },
       count: sanitizedShops.length,
+      totalCompanyShops: allShops.length,
       shops: sanitizedShops,
     });
   } catch (error) {
@@ -161,7 +199,8 @@ router.post('/visits/check-in', async (req, res) => {
       });
     }
 
-    const shop = await findPdfShopById(shopId);
+    const tenantId = resolveRequestTenantId(req);
+    const shop = await findPdfShopById(shopId, tenantId);
     if (!shop) {
       return res.status(404).json({
         success: false,
@@ -198,12 +237,21 @@ router.post('/visits/check-in', async (req, res) => {
       startOfToday.setHours(0, 0, 0, 0);
       const existingActive = await SalesmanVisit.findOne({
         salesmanId: req.user._id,
+        tenantId,
         shopId: shop.id,
         status: 'CHECKED_IN',
         createdAt: { $gte: startOfToday },
       });
       if (existingActive) {
-        const shopLedger = await buildShopLedgerSummary(shop);
+        const [shopLedger, nearbyShopsIn500m] = await Promise.all([
+          buildShopLedgerSummary(shop, tenantId),
+          findNearbyShopsWithinRadius({
+            coords: salesmanLocation?.lat != null ? salesmanLocation : shop.geofence,
+            excludeShopId: shop.id,
+            tenantId,
+            user: req.user,
+          }),
+        ]);
         return res.status(200).json({
           success: true,
           reused: true,
@@ -211,6 +259,7 @@ router.post('/visits/check-in', async (req, res) => {
           decision,
           visit: existingActive,
           shopLedger,
+          nearbyShopsIn500m,
         });
       }
     }
@@ -219,7 +268,7 @@ router.post('/visits/check-in', async (req, res) => {
 
     const visit = await SalesmanVisit.create({
       visitId,
-      tenantId: req.user.tenant_id || shop.tenantId || 'tenant_bright_connection',
+      tenantId,
       salesmanId: req.user._id,
       shopId: shop.id,
       shopSnapshot: {
@@ -244,10 +293,35 @@ router.post('/visits/check-in', async (req, res) => {
       status: 'CHECKED_IN',
     });
 
-    const shopLedger = await buildShopLedgerSummary(shop);
+    // Keep salesman live GPS & On-Duty state updated on check-in
+    if (Number.isFinite(Number(coords?.lat)) && Number.isFinite(Number(coords?.lng))) {
+      await User.findByIdAndUpdate(req.user._id, {
+        $set: {
+          'dutyStatus.isOnDuty': true,
+          'dutyStatus.liveLocation': {
+            lat: Number(coords.lat),
+            lng: Number(coords.lng),
+            accuracyMeters: Number(decision.accuracyMeters || 0),
+            areaLabel: `${shop.name}${shop.area ? ` (${shop.area})` : ''}`,
+            updatedAt: new Date(),
+          },
+        },
+      }).catch(() => {});
+    }
 
-    // Notify Admin & Manager (in-app + phone Web Push)
+    const [shopLedger, nearbyShopsIn500m] = await Promise.all([
+      buildShopLedgerSummary(shop, tenantId),
+      findNearbyShopsWithinRadius({
+        coords: salesmanLocation?.lat != null ? salesmanLocation : shop.geofence,
+        excludeShopId: shop.id,
+        tenantId,
+        user: req.user,
+      }),
+    ]);
+
+    // Notify Admin & Manager (in-app + phone Web Push) within this company only
     await notifyAdminsAndManagers({
+      tenantId,
       type: 'salesman_checkin',
       level: 'info',
       title: `Salesman Checked In: ${shop.name}`,
@@ -264,12 +338,51 @@ router.post('/visits/check-in', async (req, res) => {
       tag: `checkin-${visit.visitId}`,
     });
 
+    // Notify the Salesman about nearby shops in 500m radius & their outstanding balances
+    const previewLines = nearbyShopsIn500m
+      .slice(0, 4)
+      .map(
+        (s) =>
+          `${s.name} (${s.distanceMeters}m • ${
+            s.outstandingAmount > 0 ? `Due ${formatINR(s.outstandingAmount)}` : 'Settled'
+          })`
+      )
+      .join(', ');
+    const moreCount = Math.max(0, nearbyShopsIn500m.length - 4);
+    const nearbyTitle =
+      nearbyShopsIn500m.length > 0
+        ? `${nearbyShopsIn500m.length} Shop${nearbyShopsIn500m.length > 1 ? 's' : ''} Within 500m Radius`
+        : `Checked In: No Other Shops Within 500m`;
+    const nearbyBody =
+      nearbyShopsIn500m.length > 0
+        ? `Near ${shop.name}: ${previewLines}${moreCount > 0 ? ` (+${moreCount} more)` : ''}.`
+        : `You are checked in at ${shop.name}. No other assigned shops were found within 500m.`;
+
+    await notifyUsers({
+      userIds: [req.user._id],
+      tenantId,
+      type: 'salesman_nearby_shops',
+      level: 'info',
+      title: nearbyTitle,
+      body: nearbyBody,
+      data: {
+        visitId: visit.visitId,
+        shopId: shop.id,
+        shopName: shop.name,
+        nearbyCount: nearbyShopsIn500m.length,
+        nearbyShopsIn500m: nearbyShopsIn500m.slice(0, 10),
+      },
+      url: '/salesman',
+      tag: `nearby-500m-${visit.visitId}`,
+    });
+
     return res.status(201).json({
       success: true,
       message: `Checked in at ${shop.name}! Shop transaction history is now unlocked.`,
       decision,
       visit,
       shopLedger,
+      nearbyShopsIn500m,
     });
   } catch (error) {
     return res.status(500).json({
@@ -285,7 +398,8 @@ router.post('/visits/check-in', async (req, res) => {
  */
 router.get('/visits/my', async (req, res) => {
   try {
-    const visits = await SalesmanVisit.find({ salesmanId: req.user._id })
+    const tenantId = resolveRequestTenantId(req);
+    const visits = await SalesmanVisit.find({ salesmanId: req.user._id, tenantId })
       .sort({ createdAt: -1 })
       .limit(100)
       .lean();
@@ -309,7 +423,7 @@ router.get('/visits/my', async (req, res) => {
  */
 router.get('/visits/:visitId/ledger', async (req, res) => {
   try {
-    const visit = await findOwnedVisit(req.params.visitId, req.user);
+    const visit = await findOwnedVisit(req.params.visitId, req);
     if (!visit) {
       return res.status(404).json({
         success: false,
@@ -317,7 +431,7 @@ router.get('/visits/:visitId/ledger', async (req, res) => {
       });
     }
 
-    const shop = await findPdfShopById(visit.shopId);
+    const shop = await findPdfShopById(visit.shopId, visit.tenantId);
     const effectiveShop = shop || {
       id: visit.shopId,
       code: visit.shopSnapshot.code || visit.shopId,
@@ -332,7 +446,7 @@ router.get('/visits/:visitId/ledger', async (req, res) => {
       creditLimit: 500000,
     };
 
-    const shopLedger = await buildShopLedgerSummary(effectiveShop);
+    const shopLedger = await buildShopLedgerSummary(effectiveShop, visit.tenantId);
 
     return res.json({
       success: true,
@@ -361,7 +475,7 @@ router.post('/visits/:visitId/photo', handlePhotoUpload, async (req, res) => {
       });
     }
 
-    const visit = await findOwnedVisit(req.params.visitId, req.user);
+    const visit = await findOwnedVisit(req.params.visitId, req);
     if (!visit) {
       return res.status(404).json({
         success: false,
@@ -382,6 +496,7 @@ router.post('/visits/:visitId/photo', handlePhotoUpload, async (req, res) => {
     await visit.save();
 
     await notifyAdminsAndManagers({
+      tenantId: visit.tenantId,
       type: 'salesman_photo',
       level: 'success',
       title: `Shop Photo Sent: ${visit.shopSnapshot.name}`,
@@ -440,7 +555,7 @@ router.post('/visits/:visitId/payment', async (req, res) => {
       });
     }
 
-    const visit = await findOwnedVisit(req.params.visitId, req.user);
+    const visit = await findOwnedVisit(req.params.visitId, req);
     if (!visit) {
       return res.status(404).json({
         success: false,
@@ -461,10 +576,11 @@ router.post('/visits/:visitId/payment', async (req, res) => {
     visit.payments.push(paymentEntry);
     await visit.save();
 
-    const shop = await findPdfShopById(visit.shopId);
-    const shopLedger = shop ? await buildShopLedgerSummary(shop) : null;
+    const shop = await findPdfShopById(visit.shopId, visit.tenantId);
+    const shopLedger = shop ? await buildShopLedgerSummary(shop, visit.tenantId) : null;
 
     await notifyAdminsAndManagers({
+      tenantId: visit.tenantId,
       type: 'salesman_payment',
       level: 'success',
       title: `Payment ${formatINR(paymentEntry.amount)} (${normalizedMode})`,
@@ -523,7 +639,7 @@ router.post('/visits/:visitId/order-note', async (req, res) => {
       });
     }
 
-    const visit = await findOwnedVisit(req.params.visitId, req.user);
+    const visit = await findOwnedVisit(req.params.visitId, req);
     if (!visit) {
       return res.status(404).json({
         success: false,
@@ -544,6 +660,7 @@ router.post('/visits/:visitId/order-note', async (req, res) => {
     await visit.save();
 
     await notifyAdminsAndManagers({
+      tenantId: visit.tenantId,
       type: 'salesman_order',
       level: 'info',
       title: `New Order Note: ${visit.shopSnapshot.name}`,
@@ -580,7 +697,7 @@ router.post('/visits/:visitId/order-note', async (req, res) => {
  */
 router.patch('/visits/:visitId/complete', async (req, res) => {
   try {
-    const visit = await findOwnedVisit(req.params.visitId, req.user);
+    const visit = await findOwnedVisit(req.params.visitId, req);
     if (!visit) {
       return res.status(404).json({
         success: false,
@@ -600,6 +717,148 @@ router.patch('/visits/:visitId/complete', async (req, res) => {
     return res.status(500).json({
       success: false,
       message: error.message || 'Failed to complete visit.',
+    });
+  }
+});
+
+/**
+ * POST /api/salesman/location
+ * Updates the salesman's live GPS location while On Duty.
+ */
+router.post('/location', async (req, res) => {
+  try {
+    const loc = req.body?.location || req.body || {};
+    const lat = Number(loc.lat);
+    const lng = Number(loc.lng);
+    const accuracyMeters = Number(req.body?.accuracyMeters || loc.accuracyMeters || 0);
+
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Valid lat and lng coordinates are required.',
+      });
+    }
+
+    const tenantId = resolveRequestTenantId(req);
+    const areaLabel = await resolveNearestAreaLabel({ lat, lng, tenantId });
+    const liveLocation = {
+      lat,
+      lng,
+      accuracyMeters,
+      areaLabel,
+      updatedAt: new Date(),
+    };
+
+    await User.findByIdAndUpdate(req.user._id, {
+      $set: {
+        'dutyStatus.liveLocation': liveLocation,
+      },
+    });
+
+    return res.json({
+      success: true,
+      liveLocation,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to update live location.',
+    });
+  }
+});
+
+/**
+ * PATCH /api/salesman/duty
+ * Toggles On-Duty / Off-Duty status and records exact location where salesman switched duty state.
+ */
+router.patch('/duty', async (req, res) => {
+  try {
+    const isOnDuty = Boolean(req.body?.onDuty);
+    const loc = req.body?.location || {};
+    const lat = Number(loc.lat);
+    const lng = Number(loc.lng);
+    const accuracyMeters = Number(req.body?.accuracyMeters || loc.accuracyMeters || 0);
+    const hasCoords = Number.isFinite(lat) && Number.isFinite(lng);
+
+    const tenantId = resolveRequestTenantId(req);
+    const resolvedArea = hasCoords
+      ? await resolveNearestAreaLabel({ lat, lng, tenantId })
+      : req.user.dutyStatus?.liveLocation?.areaLabel ||
+        req.user.territoryLocation?.label ||
+        'Location unavailable';
+
+    const now = new Date();
+    const updateSet = {
+      'dutyStatus.isOnDuty': isOnDuty,
+      'dutyStatus.lastDutyChangeAt': now,
+      'dutyStatus.lastDutyAction': isOnDuty ? 'ON_DUTY' : 'OFF_DUTY',
+    };
+
+    if (hasCoords) {
+      updateSet['dutyStatus.liveLocation'] = {
+        lat,
+        lng,
+        accuracyMeters,
+        areaLabel: resolvedArea,
+        updatedAt: now,
+      };
+    }
+
+    if (isOnDuty) {
+      updateSet['dutyStatus.lastOnDutyLocation'] = {
+        ...(hasCoords ? { lat, lng } : {}),
+        areaLabel: resolvedArea,
+        onDutyAt: now,
+      };
+    } else {
+      updateSet['dutyStatus.lastOffDutyLocation'] = {
+        ...(hasCoords ? { lat, lng } : {}),
+        areaLabel: resolvedArea,
+        offDutyAt: now,
+      };
+    }
+
+    const updated = await User.findByIdAndUpdate(
+      req.user._id,
+      { $set: updateSet },
+      { new: true }
+    )
+      .select('dutyStatus')
+      .lean();
+
+    await notifyAdminsAndManagers({
+      tenantId,
+      type: 'salesman_duty',
+      level: isOnDuty ? 'info' : 'warning',
+      title: isOnDuty
+        ? `Salesman On Duty: ${req.user.name}`
+        : `Salesman Off Duty: ${req.user.name}`,
+      body: isOnDuty
+        ? `${req.user.name} started duty near ${resolvedArea}.`
+        : `${req.user.name} went Off Duty at ${resolvedArea}.`,
+      data: {
+        salesmanId: String(req.user._id),
+        salesmanName: req.user.name,
+        isOnDuty,
+        areaLabel: resolvedArea,
+        lat: hasCoords ? lat : null,
+        lng: hasCoords ? lng : null,
+      },
+      url: '/salesman-tracking',
+      tag: `duty-${req.user._id}`,
+    });
+
+    return res.json({
+      success: true,
+      message: isOnDuty
+        ? `On Duty started (${resolvedArea})`
+        : `Off Duty marked at ${resolvedArea}`,
+      dutyStatus: updated?.dutyStatus || { isOnDuty },
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to update duty status.',
     });
   }
 });

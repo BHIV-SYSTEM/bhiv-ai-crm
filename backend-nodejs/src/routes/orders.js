@@ -14,6 +14,7 @@ import { HTTP_STATUS, ORDER_STATUS, INVENTORY_CHANGE_TYPE, RESTOCK_STATUS, USER_
 import emailService from '../services/emailService.js';
 import { publishOrderConfirmed } from '../services/arthaEventPublisher.js';
 import Notification from '../models/Notification.js';
+import { tenantFilter, resolveRequestTenantId, canAccessTenantDoc } from '../utils/tenantScope.js';
 
 const router = express.Router();
 
@@ -30,6 +31,7 @@ const ensureShipmentForOrder = async (order) => {
     if (existing) return existing;
 
     const [created] = await Shipment.create([{
+      tenant_id: order.tenant_id,
       shipment_id: `SHP-${Date.now().toString().slice(-6)}`,
       tracking_number: `TRK-${Math.floor(100000 + Math.random() * 900000)}`,
       order_id: order.orderNumber,
@@ -80,6 +82,12 @@ router.put('/:id/assign', isAdminOrManager, async (req, res) => {
         message: 'Order not found'
       });
     }
+    if (!canAccessTenantDoc(req, order)) {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        message: 'Forbidden: order belongs to another company'
+      });
+    }
 
     // sellerId === null / '' unassigns the parcel
     if (!sellerId) {
@@ -106,6 +114,12 @@ router.put('/:id/assign', isAdminOrManager, async (req, res) => {
       return res.status(HTTP_STATUS.BAD_REQUEST).json({
         success: false,
         message: `User '${seller.email}' is a ${seller.role}, not a seller`
+      });
+    }
+    if (order.tenant_id && seller.tenant_id !== order.tenant_id) {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        message: 'Cannot assign a parcel to a seller from a different company'
       });
     }
 
@@ -155,7 +169,7 @@ router.get('/', async (req, res) => {
   try {
     const { status, customerId, page = 1, limit = 50 } = req.query;
     
-    const query = {};
+    const query = { ...tenantFilter(req, { allowAllForSuperAdmin: true }) };
     
     // Customers can only see their own orders.
     // Sellers can only see parcels the admin assigned to them.
@@ -215,6 +229,7 @@ router.post('/', [
 
   try {
     const { items, notes } = req.body;
+    const orderTenant = resolveRequestTenantId(req);
     
     // Validate and prepare order items
     const orderItems = [];
@@ -228,6 +243,14 @@ router.post('/', [
         return res.status(HTTP_STATUS.NOT_FOUND).json({
           success: false,
           message: `Product not found: ${item.productId}`
+        });
+      }
+
+      if (product.tenant_id && product.tenant_id !== orderTenant) {
+        await session.abortTransaction();
+        return res.status(HTTP_STATUS.FORBIDDEN).json({
+          success: false,
+          message: `Product ${product.name} belongs to another company`
         });
       }
 
@@ -266,6 +289,7 @@ router.post('/', [
 
       // Log inventory change
       await InventoryLog.create([{
+        tenant_id: orderTenant,
         productId: product._id,
         changeType: INVENTORY_CHANGE_TYPE.ORDER,
         quantityChanged: -item.quantity,
@@ -288,6 +312,7 @@ router.post('/', [
           );
 
           const restockRequest = await RestockRequest.create([{
+            tenant_id: orderTenant,
             productId: product._id,
             productName: product.name,
             sku: product.sku,
@@ -314,6 +339,7 @@ router.post('/', [
 
     // Create order
     const order = await Order.create([{
+      tenant_id: orderTenant,
       customerId: req.user._id,
       items: orderItems,
       totalAmount,
@@ -341,11 +367,13 @@ router.post('/', [
     setImmediate(async () => {
       try {
         const staff = await User.find({
+          tenant_id: orderTenant,
           role: { $in: [USER_ROLES.ADMIN, USER_ROLES.MANAGER, USER_ROLES.SELLER] },
         }).select('_id');
         await Notification.notifyUsers(
           staff.map((s) => s._id),
           {
+            tenant_id: orderTenant,
             type: 'order',
             level: 'info',
             title: `New order ${order[0].orderNumber}`,
@@ -401,6 +429,12 @@ router.get('/:id', async (req, res) => {
         message: 'Order not found'
       });
     }
+    if (!canAccessTenantDoc(req, order)) {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        message: 'Forbidden: order belongs to another company'
+      });
+    }
 
     // Customers can only view their own orders
     if (req.user.role === USER_ROLES.CUSTOMER && order.customerId._id.toString() !== req.user._id.toString()) {
@@ -444,6 +478,12 @@ router.get('/:id/tracking', async (req, res) => {
       return res.status(HTTP_STATUS.NOT_FOUND).json({
         success: false,
         message: 'Order not found'
+      });
+    }
+    if (!canAccessTenantDoc(req, order)) {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        message: 'Forbidden: order belongs to another company'
       });
     }
 
@@ -591,6 +631,12 @@ router.put('/:id/dispatch', isShopFloor, async (req, res) => {
       return res.status(HTTP_STATUS.NOT_FOUND).json({
         success: false,
         message: 'Order not found'
+      });
+    }
+    if (!canAccessTenantDoc(req, order)) {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        message: 'Forbidden: order belongs to another company'
       });
     }
 
@@ -775,13 +821,14 @@ router.put('/:id/deliver', isCustomer, async (req, res) => {
 // @access  Private/Admin/Manager
 router.get('/stats/summary', isAdminOrManager, async (req, res) => {
   try {
-    const totalOrders = await Order.countDocuments();
-    const placedOrders = await Order.countDocuments({ status: ORDER_STATUS.PLACED });
-    const dispatchedOrders = await Order.countDocuments({ status: ORDER_STATUS.DISPATCHED });
-    const deliveredOrders = await Order.countDocuments({ status: ORDER_STATUS.DELIVERED });
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
+    const totalOrders = await Order.countDocuments(tFilter);
+    const placedOrders = await Order.countDocuments({ ...tFilter, status: ORDER_STATUS.PLACED });
+    const dispatchedOrders = await Order.countDocuments({ ...tFilter, status: ORDER_STATUS.DISPATCHED });
+    const deliveredOrders = await Order.countDocuments({ ...tFilter, status: ORDER_STATUS.DELIVERED });
 
     // Get revenue statistics
-    const orders = await Order.find({ status: ORDER_STATUS.DELIVERED });
+    const orders = await Order.find({ ...tFilter, status: ORDER_STATUS.DELIVERED });
     const totalRevenue = orders.reduce((sum, order) => sum + order.totalAmount, 0);
 
     res.json({

@@ -5,6 +5,7 @@ import Header from './Header';
 import DeviceNotificationBanner from '../common/DeviceNotificationBanner';
 import { useDeviceNotificationSync } from '@/hooks/useDeviceNotificationSync';
 import { usePushNotifications } from '@/hooks/usePushNotifications';
+import { useTheme } from '@/hooks/useTheme';
 import { useAuth } from '@/context/MongoAuthContext';
 import { cn } from '@/utils/helpers';
 
@@ -14,22 +15,11 @@ export const Layout = () => {
   const isAgentRoute = location.pathname.startsWith('/field-agent') || location.pathname.startsWith('/salesman');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [isDark, setIsDark] = useState(false);
+  const { isDark, toggleTheme } = useTheme();
 
   // Activate global background device notification sync & Web Push registration
   useDeviceNotificationSync();
   usePushNotifications();
-
-  useEffect(() => {
-    const stored = localStorage.getItem('theme');
-    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-    const shouldBeDark = stored === 'dark' || (!stored && prefersDark);
-    
-    setIsDark(shouldBeDark);
-    if (shouldBeDark) {
-      document.documentElement.classList.add('dark');
-    }
-  }, []);
 
   // Close mobile sidebar when screen becomes larger
   useEffect(() => {
@@ -54,18 +44,6 @@ export const Layout = () => {
       document.body.style.overflow = 'unset';
     };
   }, [sidebarOpen]);
-
-  const toggleTheme = () => {
-    const newTheme = !isDark;
-    setIsDark(newTheme);
-    localStorage.setItem('theme', newTheme ? 'dark' : 'light');
-    
-    if (newTheme) {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-    }
-  };
 
   if (user?.role === 'field_agent' || user?.role === 'salesman') {
     return (

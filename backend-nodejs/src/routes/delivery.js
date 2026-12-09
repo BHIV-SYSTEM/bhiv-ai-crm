@@ -5,6 +5,7 @@ import Order from '../models/Order.js';
 import Notification from '../models/Notification.js';
 import { protect } from '../middleware/auth.js';
 import { USER_ROLES, HTTP_STATUS } from '../config/constants.js';
+import { tenantFilter, resolveRequestTenantId, canAccessTenantDoc } from '../utils/tenantScope.js';
 
 const router = express.Router();
 
@@ -72,7 +73,8 @@ router.get('/shipments', async (req, res) => {
         const assigned = await sellerOrderNumbers(req.user._id);
         shipments = await Shipment.find({ ...query, order_id: { $in: assigned } }).lean();
       } else {
-        shipments = await Shipment.find(query).lean();
+        const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
+        shipments = await Shipment.find({ ...query, ...tFilter }).lean();
       }
     }
 
@@ -100,6 +102,9 @@ router.get('/track/:trackingNumber', async (req, res) => {
     }
 
     if (shipment) {
+      if (!canAccessTenantDoc(req, shipment)) {
+        return res.status(404).json({ success: false, message: 'Shipment not found' });
+      }
       const allowed = await customerCanSeeShipment(shipment, req.user);
       if (!allowed) {
         // Do not reveal that someone else's tracking number exists.
@@ -364,7 +369,7 @@ router.get('/portal', async (req, res) => {
       ? await Shipment.find(
           isSeller(req.user)
             ? { order_id: { $in: await sellerOrderNumbers(req.user._id) } }
-            : {}
+            : tenantFilter(req, { allowAllForSuperAdmin: true })
         ).sort({ updatedAt: -1 }).limit(200).lean()
       : [];
 
@@ -402,6 +407,7 @@ router.post('/run', async (req, res) => {
     }
 
     const newShipment = {
+      tenant_id: resolveRequestTenantId(req),
       shipment_id: `SHP-${Date.now().toString().slice(-4)}`,
       tracking_number: `TRK-${Math.floor(100000 + Math.random() * 900000)}`,
       order_id: `ORD-${Math.floor(1000 + Math.random() * 9000)}`,

@@ -11,7 +11,6 @@ import {
   X,
   Compass,
   LocateFixed,
-  Sparkles,
   Power,
   Send,
   Phone,
@@ -30,8 +29,12 @@ import {
   Trash2,
   Store,
   AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  Bell,
 } from 'lucide-react';
-import { MapContainer, TileLayer, Marker, Popup, Circle, Tooltip, useMap, useMapEvents } from 'react-leaflet';
+import { MapContainer, TileLayer, Marker, Popup, Circle, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import toast from 'react-hot-toast';
@@ -44,6 +47,13 @@ import { useAuth } from '../context/MongoAuthContext';
 import { salesmanAPI } from '../services/api/salesmanAPI';
 import { resolveApiAssetUrl } from '@/utils/constants';
 import { formatINR } from '@/utils/storeTransactionHelper';
+import deviceNotificationService from '../services/deviceNotificationService';
+import {
+  haversineMeters,
+  acquireBestGpsFix,
+  shouldAcceptGpsUpdate,
+  classifyGpsSignal,
+} from '@/utils/highAccuracyGps';
 
 const AGENT_ICON = L.divIcon({
   className: '',
@@ -81,42 +91,67 @@ const OTHER_SHOP_ICON = L.divIcon({
   iconAnchor: [14, 14],
 });
 
-function MapRecenter({ center }) {
+function MapRecenter({ lat, lng, layoutKey }) {
   const map = useMap();
+
   useEffect(() => {
-    if (center && Number.isFinite(center[0]) && Number.isFinite(center[1])) {
-      map.panTo(center, { animate: true });
-    }
-  }, [center, map]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return undefined;
+
+    const recenter = (animate = false) => {
+      map.invalidateSize({ pan: false });
+      map.setView([lat, lng], map.getZoom(), { animate });
+    };
+
+    recenter(true);
+    const t1 = setTimeout(() => recenter(false), 120);
+    const t2 = setTimeout(() => recenter(false), 360);
+
+    const container = map.getContainer();
+    const ro =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => recenter(false))
+        : null;
+    if (ro && container) ro.observe(container);
+
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      ro?.disconnect();
+    };
+  }, [lat, lng, layoutKey, map]);
+
   return null;
 }
 
-function MapZoomWatcher({ onZoomChange }) {
-  const map = useMapEvents({
-    zoomend: () => onZoomChange(map.getZoom()),
-  });
-  useEffect(() => {
-    onZoomChange(map.getZoom());
-  }, [map, onZoomChange]);
-  return null;
+function CenterShopButton({ lat, lng }) {
+  const map = useMap();
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        map.invalidateSize({ pan: false });
+        map.setView([lat, lng], 14, { animate: true });
+      }}
+      title="Center map on selected shop"
+      className="absolute bottom-3 left-3 z-[400] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 text-white border border-slate-700 text-[11px] font-semibold shadow-md transition"
+    >
+      <LocateFixed className="w-3.5 h-3.5 text-emerald-400" />
+      Center Shop
+    </button>
+  );
 }
 
-function computeDistanceMeters(pointA, pointB) {
-  if (!pointA || !pointB) return null;
-  const toRad = (x) => (x * Math.PI) / 180;
-  const R = 6371000;
-  const dLat = toRad(pointB.lat - pointA.lat);
-  const dLng = toRad(pointB.lng - pointA.lng);
-  const lat1 = toRad(pointA.lat);
-  const lat2 = toRad(pointB.lat);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return Math.round(R * c);
-}
+const computeDistanceMeters = haversineMeters;
 
 const GEOFENCE_RADIUS_METERS = 500;
+
+function formatDistance(meters) {
+  if (meters === null || meters === undefined) return '—';
+  if (meters < 1000) return `${meters}m`;
+  return `${(meters / 1000).toFixed(1)}km`;
+}
 
 export const SalesmanPortal = () => {
   const navigate = useNavigate();
@@ -127,6 +162,8 @@ export const SalesmanPortal = () => {
   const [activeVisit, setActiveVisit] = useState(null);
   const [shopLedger, setShopLedger] = useState(null);
   const [myVisits, setMyVisits] = useState([]);
+  const [assignedAreas, setAssignedAreas] = useState([]);
+  const [territoryLocation, setTerritoryLocation] = useState(null);
 
   const [loading, setLoading] = useState(true);
   const [ledgerLoading, setLedgerLoading] = useState(false);
@@ -136,15 +173,18 @@ export const SalesmanPortal = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [isPhoneFrame, setIsPhoneFrame] = useState(false);
   const [onDuty, setOnDuty] = useState(true);
-  const [mapZoom, setMapZoom] = useState(15);
+  const [nearby500mAlert, setNearby500mAlert] = useState(null);
 
   // Mobile / Phone Frame section switcher for quick 1-tap access
   const [mobileSection, setMobileSection] = useState('overview'); // overview | actions | ledger
 
   // Live GPS state
   const [agentCoords, setAgentCoords] = useState({ lat: 19.1136, lng: 72.8697 });
-  const [gpsAccuracy, setGpsAccuracy] = useState(12);
-  const [simulatedCoords, setSimulatedCoords] = useState(null);
+  const [gpsAccuracy, setGpsAccuracy] = useState(null);
+  const [hasRealGpsFix, setHasRealGpsFix] = useState(false);
+  const [verifyingGps, setVerifyingGps] = useState(false);
+  const [gpsVerifyError, setGpsVerifyError] = useState('');
+  const gpsFixRef = useRef(null);
 
   // Unlocked sub-tabs
   const [ledgerTab, setLedgerTab] = useState('invoices'); // invoices | transactions | payments
@@ -157,6 +197,9 @@ export const SalesmanPortal = () => {
   const [isCameraActive, setIsCameraActive] = useState(false);
   const fileInputRef = useRef(null);
   const videoRef = useRef(null);
+  const shopStripRef = useRef(null);
+  const lastLocationSyncRef = useRef(0);
+  const dutySyncedRef = useRef(false);
 
   // Payment form state
   const [paymentForm, setPaymentForm] = useState({
@@ -172,7 +215,7 @@ export const SalesmanPortal = () => {
   const [expectedDeliveryDate, setExpectedDeliveryDate] = useState('');
   const [orderItems, setOrderItems] = useState([{ name: '', quantity: '', rate: '' }]);
 
-  const effectiveCoords = simulatedCoords || agentCoords;
+  const effectiveCoords = agentCoords;
 
   const handleLogout = async () => {
     try {
@@ -192,6 +235,12 @@ export const SalesmanPortal = () => {
       ]);
       const loadedShops = shopsRes.data?.shops || [];
       setShops(loadedShops);
+      setAssignedAreas(shopsRes.data?.assignedAreas || []);
+      setTerritoryLocation(shopsRes.data?.territoryLocation || null);
+      if (!dutySyncedRef.current && typeof shopsRes.data?.dutyStatus?.isOnDuty === 'boolean') {
+        setOnDuty(shopsRes.data.dutyStatus.isOnDuty);
+        dutySyncedRef.current = true;
+      }
       setMyVisits(visitsRes.data?.visits || []);
 
       if (loadedShops.length > 0) {
@@ -210,21 +259,94 @@ export const SalesmanPortal = () => {
     fetchShopsAndVisits();
   }, [fetchShopsAndVisits]);
 
+  const syncLiveLocationToServer = useCallback((coords, accuracy = 10, force = false) => {
+    if (!coords?.lat || !coords?.lng) return;
+    const now = Date.now();
+    if (!force && now - lastLocationSyncRef.current < 25000) return;
+    lastLocationSyncRef.current = now;
+    salesmanAPI.updateLiveLocation({ location: coords, accuracyMeters: accuracy }).catch(() => {});
+  }, []);
+
+  const applyGpsFix = useCallback(
+    (fix, { forceServerSync = false } = {}) => {
+      if (!fix || !Number.isFinite(fix.lat) || !Number.isFinite(fix.lng)) return;
+      const nextFix = {
+        lat: fix.lat,
+        lng: fix.lng,
+        accuracyMeters: Math.round(fix.accuracyMeters || 15),
+        timestamp: fix.timestamp || Date.now(),
+      };
+      gpsFixRef.current = nextFix;
+      setAgentCoords({ lat: nextFix.lat, lng: nextFix.lng });
+      setGpsAccuracy(nextFix.accuracyMeters);
+      setHasRealGpsFix(true);
+      syncLiveLocationToServer(nextFix, nextFix.accuracyMeters, forceServerSync);
+    },
+    [syncLiveLocationToServer]
+  );
+
   useEffect(() => {
     if (!onDuty || !navigator.geolocation) return;
+
+    let cancelled = false;
+
+    // 1. Multi-sample initial high-accuracy acquisition
+    acquireBestGpsFix({ targetAccuracyMeters: 18, maxWaitMs: 5500 })
+      .then((best) => {
+        if (!cancelled) applyGpsFix(best, { forceServerSync: true });
+      })
+      .catch(() => {});
+
+    // 2. Continuous drift-filtered satellite/GPS tracking
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
-        setAgentCoords({
+        const candidate = {
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
-        });
-        setGpsAccuracy(Math.round(pos.coords.accuracy || 10));
+          accuracyMeters: Math.round(pos.coords.accuracy || 50),
+          timestamp: pos.timestamp || Date.now(),
+        };
+        if (shouldAcceptGpsUpdate(gpsFixRef.current, candidate)) {
+          applyGpsFix(candidate);
+        }
       },
       () => {},
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
     );
-    return () => navigator.geolocation.clearWatch(watchId);
-  }, [onDuty]);
+
+    return () => {
+      cancelled = true;
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [onDuty, applyGpsFix]);
+
+  const handleToggleDuty = async () => {
+    const next = !onDuty;
+    setOnDuty(next);
+
+    const submitDuty = async (coords, accuracy) => {
+      try {
+        const res = await salesmanAPI.updateDutyStatus({
+          onDuty: next,
+          location: coords,
+          accuracyMeters: accuracy,
+        });
+        toast.success(
+          res.data?.message || (next ? 'On Duty — Live GPS Active' : 'Off Duty Marked')
+        );
+      } catch {
+        toast.success(next ? 'GPS Tracking Active' : 'GPS Paused');
+      }
+    };
+
+    try {
+      const best = await acquireBestGpsFix({ targetAccuracyMeters: 25, maxWaitMs: 3500 });
+      applyGpsFix(best);
+      await submitDuty({ lat: best.lat, lng: best.lng }, best.accuracyMeters);
+    } catch {
+      await submitDuty(effectiveCoords, gpsAccuracy || 0);
+    }
+  };
 
   const activeShop = useMemo(
     () => shops.find((s) => s.shopId === selectedShopId) || shops[0] || null,
@@ -240,7 +362,7 @@ export const SalesmanPortal = () => {
     setCapturedImage(null);
     setCapturedFile(null);
     setPhotoCaption('');
-    setSimulatedCoords(null);
+    setGpsVerifyError('');
   }, [selectedShopId]);
 
   useEffect(() => {
@@ -298,6 +420,13 @@ export const SalesmanPortal = () => {
     });
   }, [shopsWithDistance, searchQuery, shopFilter]);
 
+  // Keep selectedShopId valid whenever filteredShops changes
+  useEffect(() => {
+    if (filteredShops.length > 0 && !filteredShops.some((s) => s.shopId === selectedShopId)) {
+      setSelectedShopId(filteredShops[0].shopId);
+    }
+  }, [filteredShops, selectedShopId]);
+
   const distanceToActiveShop = useMemo(() => {
     if (!activeShop?.geofence) return null;
     return computeDistanceMeters(effectiveCoords, activeShop.geofence);
@@ -322,13 +451,59 @@ export const SalesmanPortal = () => {
     return { total, nearby, checkedIn, collectedToday };
   }, [shopsWithDistance, myVisits]);
 
-  const handleSimulateWithin500m = () => {
-    if (!activeShop?.geofence) return;
-    setSimulatedCoords({
-      lat: Number((activeShop.geofence.lat + 0.0008).toFixed(6)),
-      lng: Number((activeShop.geofence.lng + 0.0008).toFixed(6)),
-    });
-    toast.success(`GPS simulated inside 500m zone of ${activeShop.name}`);
+  const gpsSignal = useMemo(
+    () => classifyGpsSignal(gpsAccuracy, hasRealGpsFix),
+    [gpsAccuracy, hasRealGpsFix]
+  );
+
+  const handleReverifyLocation = async () => {
+    if (!navigator.geolocation) {
+      const msg = 'GPS geolocation is not supported on this browser or device.';
+      setGpsVerifyError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    setVerifyingGps(true);
+    setGpsVerifyError('');
+
+    try {
+      const best = await acquireBestGpsFix({
+        targetAccuracyMeters: 15,
+        maxWaitMs: 6500,
+      });
+      applyGpsFix(best, { forceServerSync: true });
+      setVerifyingGps(false);
+
+      const dist = activeShop?.geofence
+        ? computeDistanceMeters(best, activeShop.geofence)
+        : null;
+
+      if (dist !== null && dist <= GEOFENCE_RADIUS_METERS) {
+        setGpsVerifyError('');
+        toast.success(
+          `Exact GPS verified (±${best.accuracyMeters}m accuracy • ${dist}m from shop)!`
+        );
+      } else if (dist !== null) {
+        const msg = `GPS locked (±${best.accuracyMeters}m, ${best.sampleCount} sample${
+          best.sampleCount > 1 ? 's' : ''
+        }): ${formatDistance(dist)} from ${activeShop.name}. Move within 500m and tap Reverify GPS.`;
+        setGpsVerifyError(msg);
+        toast.error(msg);
+      } else {
+        toast.success(`High-accuracy GPS locked (±${best.accuracyMeters}m).`);
+      }
+    } catch (err) {
+      setVerifyingGps(false);
+      const reason =
+        err?.code === 1
+          ? 'Location permission denied. Please allow browser/device GPS access and tap Reverify GPS.'
+          : err?.code === 3
+            ? 'GPS satellite lock timed out. Step outdoors or enable High-Accuracy Location and tap Reverify GPS.'
+            : 'Unable to fetch GPS lock. Please turn on Location Services and tap Reverify GPS.';
+      setGpsVerifyError(reason);
+      toast.error(reason);
+    }
   };
 
   const handleCheckIn = async () => {
@@ -338,13 +513,62 @@ export const SalesmanPortal = () => {
       const res = await salesmanAPI.checkIn({
         shopId: activeShop.shopId,
         salesmanLocation: effectiveCoords,
-        accuracyMeters: gpsAccuracy,
+        accuracyMeters: gpsAccuracy || 0,
       });
       setActiveVisit(res.data?.visit || null);
       setShopLedger(res.data?.shopLedger || null);
+
+      const nearbyList = Array.isArray(res.data?.nearbyShopsIn500m)
+        ? res.data.nearbyShopsIn500m
+        : shopsWithDistance
+            .filter(
+              (s) =>
+                s.shopId !== activeShop.shopId &&
+                s.distanceMeters !== null &&
+                s.distanceMeters <= GEOFENCE_RADIUS_METERS
+            )
+            .sort((a, b) => (a.distanceMeters ?? 0) - (b.distanceMeters ?? 0))
+            .map((s) => ({
+              shopId: s.shopId,
+              code: s.code,
+              name: s.name,
+              area: s.area,
+              distanceMeters: s.distanceMeters,
+              outstandingAmount: Number(s.outstandingAmount ?? 0),
+            }));
+
+      setNearby500mAlert({
+        shopName: activeShop.name,
+        shops: nearbyList,
+      });
+
       toast.success(
         res.data?.message || `Checked in at ${activeShop.name}! Transactions unlocked.`
       );
+
+      if (nearbyList.length > 0) {
+        const preview = nearbyList
+          .slice(0, 3)
+          .map(
+            (s) =>
+              `${s.name} (${formatDistance(s.distanceMeters)} • ${
+                Number(s.outstandingAmount || 0) > 0
+                  ? `Due ${formatINR(s.outstandingAmount)}`
+                  : 'Settled'
+              })`
+          )
+          .join(', ');
+        const extra = nearbyList.length > 3 ? ` (+${nearbyList.length - 3} more)` : '';
+        deviceNotificationService.sendNotification(
+          `${nearbyList.length} Shop${nearbyList.length > 1 ? 's' : ''} Within 500m Radius`,
+          {
+            body: `Near ${activeShop.name}: ${preview}${extra}`,
+            url: '/salesman',
+            tag: `nearby-500m-${activeShop.shopId}`,
+          }
+        );
+      }
+
       await fetchShopsAndVisits(true);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Check-in failed');
@@ -517,34 +741,45 @@ export const SalesmanPortal = () => {
 
   // Reusable Map Card
   const renderMapCard = () => (
-    <Card className="border-border/80 shadow-card overflow-hidden">
-      <CardHeader className="px-4 py-3 border-b border-border/70 flex flex-row flex-wrap items-center justify-between gap-2">
+    <Card className="border-border/80 shadow-card overflow-hidden p-0">
+      <CardHeader className="px-4 py-3 mb-0 border-b border-border/70 flex flex-row flex-wrap items-center justify-between gap-2">
         <CardTitle className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
           <Compass className="w-4 h-4 text-blue-500" />
-          All Shops Map &amp; 500m Geofence
+          {assignedAreas.length > 0
+            ? `${assignedAreas.join(', ')} Shops & 500m Geofence`
+            : territoryLocation?.label
+              ? `${territoryLocation.label} Shops & 500m Geofence`
+              : 'Shops Map & 500m Geofence'}
         </CardTitle>
-        <span
-          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border flex items-center gap-1.5 whitespace-nowrap ${
-            isWithin500m
-              ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
-              : 'bg-amber-500/15 text-amber-500 border-amber-500/30'
-          }`}
-        >
-          <LocateFixed className="w-3 h-3 flex-shrink-0" />
-          {distanceToActiveShop !== null ? `${distanceToActiveShop}m away` : 'Locating...'}
-        </span>
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span
+            className={`px-2 py-1 rounded-full text-[10px] font-semibold border whitespace-nowrap ${gpsSignal.badgeClass}`}
+          >
+            {gpsSignal.label}
+          </span>
+          <span
+            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border flex items-center gap-1.5 whitespace-nowrap ${
+              isWithin500m
+                ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
+                : 'bg-amber-500/15 text-amber-500 border-amber-500/30'
+            }`}
+          >
+            <LocateFixed className="w-3 h-3 flex-shrink-0" />
+            {distanceToActiveShop !== null ? `${formatDistance(distanceToActiveShop)} away` : 'Locating...'}
+          </span>
+        </div>
       </CardHeader>
 
       <div className="relative z-0 isolate" style={{ isolation: 'isolate', zIndex: 0 }}>
         <div
           className={`w-full relative z-0 ${
-            isPhoneFrame ? 'h-56' : 'h-64 sm:h-72 md:h-[340px]'
+            isPhoneFrame ? 'h-64' : 'h-72 md:h-[360px]'
           }`}
         >
           {activeShop?.geofence && (
             <MapContainer
               center={[activeShop.geofence.lat, activeShop.geofence.lng]}
-              zoom={15}
+              zoom={14}
               zoomControl={!isPhoneFrame}
               scrollWheelZoom={false}
               style={{ height: '100%', width: '100%', zIndex: 0 }}
@@ -553,8 +788,29 @@ export const SalesmanPortal = () => {
                 attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
                 url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
               />
-              <MapRecenter center={[activeShop.geofence.lat, activeShop.geofence.lng]} />
-              <MapZoomWatcher onZoomChange={setMapZoom} />
+              <MapRecenter
+                lat={activeShop.geofence.lat}
+                lng={activeShop.geofence.lng}
+                layoutKey={`${isPhoneFrame}-${mobileSection}`}
+              />
+              <CenterShopButton
+                lat={activeShop.geofence.lat}
+                lng={activeShop.geofence.lng}
+              />
+
+              {territoryLocation?.lat && territoryLocation?.lng && (
+                <Circle
+                  center={[Number(territoryLocation.lat), Number(territoryLocation.lng)]}
+                  radius={(Number(territoryLocation.radiusKm) || 5) * 1000}
+                  pathOptions={{
+                    color: '#3b82f6',
+                    fillColor: '#3b82f6',
+                    fillOpacity: 0.06,
+                    weight: 1.5,
+                    dashArray: '6 6',
+                  }}
+                />
+              )}
 
               <Circle
                 center={[activeShop.geofence.lat, activeShop.geofence.lng]}
@@ -567,59 +823,83 @@ export const SalesmanPortal = () => {
                 }}
               />
 
-              {shopsWithDistance.map((shop) => {
-                const isSelected = shop.shopId === activeShop.shopId;
-                const showShopNames = mapZoom >= 15;
-                const icon = isSelected
-                  ? SELECTED_SHOP_ICON
-                  : shop.checkedInToday
-                  ? CHECKED_IN_SHOP_ICON
-                  : OTHER_SHOP_ICON;
-                return (
-                  <Marker
-                    key={shop.shopId}
-                    position={[shop.geofence.lat, shop.geofence.lng]}
-                    icon={icon}
-                    eventHandlers={{
-                      click: () => setSelectedShopId(shop.shopId),
-                    }}
-                  >
-                    <Tooltip
-                      key={`sm-tip-${shop.shopId}-${showShopNames}`}
-                      direction="top"
-                      offset={[0, isSelected ? -20 : -14]}
-                      permanent={showShopNames}
-                      opacity={0.95}
-                      className="!bg-slate-900/95 !text-white !border !border-slate-700 !rounded-md !px-2 !py-0.5 !text-[11px] !font-semibold !shadow-md"
+              {filteredShops
+                .filter((s) => s.geofence?.lat && s.geofence?.lng)
+                .map((shop) => {
+                  const isSelected = shop.shopId === activeShop.shopId;
+                  const due = Number(shop.outstandingAmount ?? 0);
+                  const icon = isSelected
+                    ? SELECTED_SHOP_ICON
+                    : shop.checkedInToday
+                    ? CHECKED_IN_SHOP_ICON
+                    : OTHER_SHOP_ICON;
+                  return (
+                    <Marker
+                      key={shop.shopId}
+                      position={[shop.geofence.lat, shop.geofence.lng]}
+                      icon={icon}
                     >
-                      {shop.name}
-                    </Tooltip>
-                    <Popup>
-                      <div className="text-xs space-y-1">
-                        <p className="font-bold">{shop.name}</p>
-                        <p className="text-slate-600">{shop.area}</p>
-                        <p className="text-slate-500">
-                          Distance: {shop.distanceMeters ?? '—'}m
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedShopId(shop.shopId)}
-                          className="mt-1 px-2.5 py-1 rounded bg-blue-600 text-white text-[11px] font-semibold"
-                        >
-                          {isSelected ? 'Selected Shop' : 'Select This Shop'}
-                        </button>
-                      </div>
-                    </Popup>
-                  </Marker>
-                );
-              })}
+                      <Popup minWidth={195}>
+                        <div className="text-xs space-y-1.5 py-0.5">
+                          <div>
+                            <p className="font-bold text-slate-900 leading-snug">{shop.name}</p>
+                            {shop.area && (
+                              <p className="text-[11px] text-slate-500">{shop.area}</p>
+                            )}
+                          </div>
+                          <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200">
+                            <span className="text-[11px] text-slate-500">Outstanding</span>
+                            <span
+                              className={`font-bold tabular-nums ${
+                                due > 0 ? 'text-rose-600' : 'text-emerald-600'
+                              }`}
+                            >
+                              {due > 0 ? formatINR(due) : 'Settled'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500">
+                            Distance: {formatDistance(shop.distanceMeters)}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedShopId(shop.shopId)}
+                            className={`w-full mt-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition ${
+                              isSelected
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-blue-600 hover:bg-blue-700 text-white'
+                            }`}
+                          >
+                            {isSelected ? 'Selected ✓' : 'Select Shop'}
+                          </button>
+                        </div>
+                      </Popup>
+                    </Marker>
+                  );
+                })}
+
+              {hasRealGpsFix && gpsAccuracy > 0 && gpsAccuracy <= 2000 && (
+                <Circle
+                  center={[effectiveCoords.lat, effectiveCoords.lng]}
+                  radius={gpsAccuracy}
+                  pathOptions={{
+                    color: '#2563eb',
+                    fillColor: '#2563eb',
+                    fillOpacity: 0.1,
+                    weight: 1,
+                    dashArray: '4 4',
+                  }}
+                />
+              )}
 
               <Marker position={[effectiveCoords.lat, effectiveCoords.lng]} icon={AGENT_ICON}>
                 <Popup>
-                  <p className="font-bold text-xs">Your Location ({user?.name})</p>
-                  <p className="text-[10px] text-slate-600">
-                    {simulatedCoords ? 'Simulated GPS' : `Accuracy ~${gpsAccuracy}m`}
-                  </p>
+                  <div className="text-xs space-y-1">
+                    <p className="font-bold">Your Location ({user?.name})</p>
+                    <p className="text-slate-600">{gpsSignal.label}</p>
+                    <p className="text-[10px] font-mono text-slate-500">
+                      {Number(effectiveCoords.lat).toFixed(6)}, {Number(effectiveCoords.lng).toFixed(6)}
+                    </p>
+                  </div>
                 </Popup>
               </Marker>
             </MapContainer>
@@ -640,6 +920,9 @@ export const SalesmanPortal = () => {
                 {activeShop.code}
               </span>
               <span className="text-xs text-muted-foreground">{activeShop.area}</span>
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-500 border border-rose-500/20">
+                Due: {formatINR(activeShop.outstandingAmount ?? 0)}
+              </span>
             </div>
             <CardTitle className="text-base sm:text-lg font-heading font-bold mt-1.5 leading-snug break-words">
               {activeShop.name}
@@ -703,33 +986,48 @@ export const SalesmanPortal = () => {
                 }`}
               >
                 {distanceToActiveShop !== null
-                  ? `${distanceToActiveShop}m ${
+                  ? `${formatDistance(distanceToActiveShop)} ${
                       isWithin500m ? '(Inside 500m ✓)' : '(Outside 500m)'
                     }`
                   : 'Locating...'}
               </span>
             </div>
 
-            <div className="flex flex-col sm:flex-row gap-2">
+            {!gpsVerifyError && gpsSignal.hint && (
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-500 font-medium">
+                {gpsSignal.hint}
+              </div>
+            )}
+
+            {gpsVerifyError && (
+              <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-500 font-medium">
+                {gpsVerifyError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
               <Button
                 type="button"
                 onClick={handleCheckIn}
                 disabled={!isWithin500m || actionLoading}
-                className="flex-1 text-xs h-9"
+                className="text-xs h-9 whitespace-nowrap"
               >
-                <CheckCircle2 className="w-4 h-4 mr-1.5" />
-                {actionLoading ? 'Checking In...' : 'Check In at Shop'}
+                <CheckCircle2 className="w-3.5 h-3.5 mr-1.5 shrink-0" />
+                {actionLoading ? 'Checking In...' : 'Check In'}
               </Button>
 
               {!isWithin500m && (
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={handleSimulateWithin500m}
-                  className="text-xs h-9"
+                  onClick={handleReverifyLocation}
+                  disabled={verifyingGps}
+                  className="text-xs h-9 whitespace-nowrap"
                 >
-                  <Sparkles className="w-3.5 h-3.5 mr-1 text-amber-500" />
-                  Simulate 500m
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 mr-1.5 shrink-0 ${verifyingGps ? 'animate-spin' : ''}`}
+                  />
+                  {verifyingGps ? 'Locking GPS...' : 'Reverify GPS'}
                 </Button>
               )}
             </div>
@@ -1148,16 +1446,19 @@ export const SalesmanPortal = () => {
                   </div>
                   <div>
                     <label className="block text-xs font-medium mb-1">Payment Mode *</label>
-                    <select
-                      value={paymentForm.mode}
-                      onChange={(e) => setPaymentForm({ ...paymentForm, mode: e.target.value })}
-                      className="w-full h-10 px-3 text-xs rounded-lg border border-input bg-background"
-                    >
-                      <option value="UPI">UPI</option>
-                      <option value="CASH">Cash</option>
-                      <option value="BANK_TRANSFER">Bank Transfer (NEFT/IMPS)</option>
-                      <option value="CHEQUE">Cheque</option>
-                    </select>
+                    <div className="relative">
+                      <select
+                        value={paymentForm.mode}
+                        onChange={(e) => setPaymentForm({ ...paymentForm, mode: e.target.value })}
+                        className="w-full h-10 pl-3 pr-8 text-xs rounded-lg border border-input bg-background appearance-none"
+                      >
+                        <option value="UPI">UPI</option>
+                        <option value="CASH">Cash</option>
+                        <option value="BANK_TRANSFER">Bank Transfer (NEFT/IMPS)</option>
+                        <option value="CHEQUE">Cheque</option>
+                      </select>
+                      <ChevronDown className="w-3.5 h-3.5 text-muted-foreground absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    </div>
                   </div>
                 </div>
 
@@ -1176,20 +1477,23 @@ export const SalesmanPortal = () => {
                   </div>
                   <div>
                     <label className="block text-xs font-medium mb-1">Against Invoice (Optional)</label>
-                    <select
-                      value={paymentForm.invoiceRef}
-                      onChange={(e) =>
-                        setPaymentForm({ ...paymentForm, invoiceRef: e.target.value })
-                      }
-                      className="w-full h-10 px-3 text-xs rounded-lg border border-input bg-background"
-                    >
-                      <option value="">On Account / General</option>
-                      {(shopLedger?.invoices || []).map((inv, idx) => (
-                        <option key={`${inv.ref}-${idx}`} value={inv.ref}>
-                          {inv.ref} ({formatINR(inv.pending)})
-                        </option>
-                      ))}
-                    </select>
+                    <div className="relative">
+                      <select
+                        value={paymentForm.invoiceRef}
+                        onChange={(e) =>
+                          setPaymentForm({ ...paymentForm, invoiceRef: e.target.value })
+                        }
+                        className="w-full h-10 pl-3 pr-8 text-xs rounded-lg border border-input bg-background appearance-none"
+                      >
+                        <option value="">On Account / General</option>
+                        {(shopLedger?.invoices || []).map((inv, idx) => (
+                          <option key={`${inv.ref}-${idx}`} value={inv.ref}>
+                            {inv.ref} ({formatINR(inv.pending)})
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="w-3.5 h-3.5 text-muted-foreground absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    </div>
                   </div>
                 </div>
 
@@ -1435,6 +1739,15 @@ export const SalesmanPortal = () => {
                     500m Geofence
                   </Badge>
                 )}
+                {(assignedAreas.length > 0 || territoryLocation?.label) && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-500 border border-blue-500/25 whitespace-nowrap">
+                    <MapPin className="w-3 h-3 shrink-0" />
+                    {assignedAreas.length > 0
+                      ? assignedAreas.slice(0, 2).join(', ') +
+                        (assignedAreas.length > 2 ? ` +${assignedAreas.length - 2}` : '')
+                      : territoryLocation.label}
+                  </span>
+                )}
               </div>
               <p className="text-[11px] sm:text-xs text-muted-foreground truncate">
                 {user?.name || 'Salesman'}
@@ -1446,17 +1759,13 @@ export const SalesmanPortal = () => {
           <div className="flex items-center gap-1.5 flex-shrink-0">
             <button
               type="button"
-              onClick={() => {
-                const next = !onDuty;
-                setOnDuty(next);
-                toast.success(next ? 'GPS Tracking Active' : 'GPS Paused');
-              }}
+              onClick={handleToggleDuty}
               className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-semibold whitespace-nowrap transition ${
                 onDuty
                   ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-500'
-                  : 'bg-muted border-border text-muted-foreground'
+                  : 'bg-rose-500/15 border-rose-500/30 text-rose-500'
               }`}
-              title={onDuty ? 'On Duty (Click to pause)' : 'Off Duty'}
+              title={onDuty ? 'On Duty (Click to mark Off Duty)' : 'Off Duty (Click to go On Duty)'}
             >
               <Power className="w-3.5 h-3.5 flex-shrink-0" />
               {!isPhoneFrame && <span>{onDuty ? 'On Duty' : 'Off Duty'}</span>}
@@ -1570,16 +1879,62 @@ export const SalesmanPortal = () => {
           </div>
         )}
 
-        {/* 3. Shop Filter & Horizontal Shop Strip */}
+        {/* 3. Search on Top -> Filter Pills Below -> Shop Cards Strip with Outstanding Price */}
         <div
           className={
             isPhoneFrame
               ? 'px-3.5 py-3 bg-muted/20 border-b border-border space-y-2.5'
-              : 'bg-card border border-border/80 rounded-xl p-4 shadow-card space-y-3'
+              : 'bg-card border border-border/80 rounded-2xl p-4 shadow-card space-y-3'
           }
         >
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          {/* Row 1: Full-width Search Bar */}
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search shop name, code, or area..."
+                className="w-full h-10 pl-9 pr-9 text-xs sm:text-sm rounded-xl border border-input bg-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  aria-label="Clear search"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            {!isPhoneFrame && filteredShops.length > 0 && (
+              <div className="hidden sm:flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => shopStripRef.current?.scrollBy({ left: -260, behavior: 'smooth' })}
+                  className="h-10 w-9 rounded-xl border border-border bg-background hover:bg-muted flex items-center justify-center text-muted-foreground hover:text-foreground transition"
+                  aria-label="Scroll shops left"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => shopStripRef.current?.scrollBy({ left: 260, behavior: 'smooth' })}
+                  className="h-10 w-9 rounded-xl border border-border bg-background hover:bg-muted flex items-center justify-center text-muted-foreground hover:text-foreground transition"
+                  aria-label="Scroll shops right"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Row 2: Clean Filter Pills Below Search */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               {[
                 { id: 'ALL', label: `All (${shopCounts.total})` },
                 { id: 'NEARBY', label: `Within 500m (${shopCounts.nearby})` },
@@ -1591,10 +1946,10 @@ export const SalesmanPortal = () => {
                     key={tab.id}
                     type="button"
                     onClick={() => setShopFilter(tab.id)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border transition ${
                       active
-                        ? 'bg-blue-600 text-white shadow-sm'
-                        : 'bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground'
+                        ? 'bg-blue-600 text-white border-blue-500 shadow-sm'
+                        : 'bg-background/80 border-border text-muted-foreground hover:bg-muted hover:text-foreground'
                     }`}
                   >
                     {tab.label}
@@ -1603,80 +1958,168 @@ export const SalesmanPortal = () => {
               })}
             </div>
 
-            <div className={`relative ${isPhoneFrame ? 'w-full' : 'w-full sm:w-72'}`}>
-              <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search shop name, code, or area..."
-                className="w-full h-9 pl-8 pr-8 text-xs rounded-lg border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
+            {filteredShops.length > 0 && (
+              <span className="text-[11px] text-muted-foreground font-medium">
+                {filteredShops.length} shop{filteredShops.length === 1 ? '' : 's'}
+              </span>
+            )}
           </div>
 
-          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          {/* Row 3: Sleek Scrollbar-Free Shop Pills with Outstanding Value */}
+          <div
+            ref={shopStripRef}
+            className="flex items-stretch gap-2.5 overflow-x-auto scrollbar-none snap-x snap-mandatory py-0.5"
+          >
             {filteredShops.length === 0 ? (
-              <p className="text-xs text-muted-foreground py-2">
-                No shops match this filter.
-              </p>
+              <div className="w-full py-4 text-center rounded-xl border border-dashed border-border bg-background/40">
+                <p className="text-xs font-medium text-muted-foreground">
+                  {shops.length === 0
+                    ? 'No dealer shops loaded yet for this company.'
+                    : 'No shops match your search or geofence filter.'}
+                </p>
+              </div>
             ) : (
               filteredShops.map((s) => {
                 const isSelected = activeShop?.shopId === s.shopId;
                 const near =
                   s.distanceMeters !== null && s.distanceMeters <= GEOFENCE_RADIUS_METERS;
+                const due = Number(s.outstandingAmount ?? 0);
+
                 return (
                   <button
                     key={s.shopId}
                     type="button"
                     onClick={() => setSelectedShopId(s.shopId)}
-                    className={`flex-shrink-0 w-[195px] px-3 py-2.5 rounded-xl border text-left transition ${
+                    className={`flex-shrink-0 snap-start w-[215px] px-3.5 py-2.5 rounded-xl border text-left transition-all flex flex-col justify-between gap-2 ${
                       isSelected
-                        ? 'bg-blue-500/10 border-blue-500 ring-1 ring-blue-500/30 shadow-sm'
-                        : 'bg-background border-border hover:border-blue-500/40'
+                        ? 'bg-blue-500/10 border-blue-500 ring-1 ring-blue-500/40 shadow-sm'
+                        : 'bg-background border-border/90 hover:border-blue-500/40 hover:bg-muted/30'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className="font-mono text-[10px] text-muted-foreground">
-                        {s.code}
-                      </span>
-                      {s.checkedInToday ? (
-                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 whitespace-nowrap">
-                          Checked In ✓
+                    <div>
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="font-mono text-[10px] text-muted-foreground truncate">
+                          {s.code}
                         </span>
-                      ) : (
-                        <span
-                          className={`text-[10px] font-semibold px-1.5 py-0.5 rounded whitespace-nowrap ${
-                            near
-                              ? 'bg-blue-500/15 text-blue-500'
-                              : 'bg-muted text-muted-foreground'
-                          }`}
-                        >
-                          {s.distanceMeters !== null ? `${s.distanceMeters}m` : '—'}
-                        </span>
-                      )}
+                        {s.checkedInToday ? (
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 whitespace-nowrap">
+                            Checked In ✓
+                          </span>
+                        ) : (
+                          <span
+                            className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full whitespace-nowrap ${
+                              near
+                                ? 'bg-blue-500/15 text-blue-500'
+                                : 'bg-muted text-muted-foreground'
+                            }`}
+                          >
+                            {formatDistance(s.distanceMeters)}
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="text-xs font-heading font-bold text-foreground mt-1.5 truncate">
+                        {s.name}
+                      </p>
+                      <p className="text-[10px] text-muted-foreground truncate">
+                        {s.area}
+                      </p>
                     </div>
-                    <p className="text-xs font-heading font-bold mt-1.5 truncate">
-                      {s.name}
-                    </p>
-                    <p className="text-[10px] text-muted-foreground truncate mt-0.5">
-                      {s.area}
-                    </p>
+
+                    <div className="pt-1.5 border-t border-border/60 flex items-center justify-between gap-2">
+                      <span className="text-[10px] text-muted-foreground font-medium">
+                        Outstanding
+                      </span>
+                      <span
+                        className={`text-xs font-bold tabular-nums ${
+                          due > 0 ? 'text-rose-500' : 'text-emerald-500'
+                        }`}
+                      >
+                        {due > 0 ? formatINR(due) : 'Settled'}
+                      </span>
+                    </div>
                   </button>
                 );
               })
             )}
           </div>
         </div>
+
+        {/* Nearby 500m Shops Notification Banner (Triggered on Check-In) */}
+        {nearby500mAlert && (
+          <div className={isPhoneFrame ? 'px-3.5 pt-3' : ''}>
+            <div className="bg-card border border-blue-500/35 rounded-2xl p-3.5 sm:p-4 shadow-card space-y-2.5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-blue-500/15 border border-blue-500/25 text-blue-500 flex items-center justify-center flex-shrink-0">
+                    <Bell className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-xs sm:text-sm font-heading font-bold text-foreground">
+                      {nearby500mAlert.shops.length > 0
+                        ? `${nearby500mAlert.shops.length} Nearby Shop${nearby500mAlert.shops.length > 1 ? 's' : ''} Within 500m Radius`
+                        : '500m Radius Nearby Shops Check'}
+                    </h3>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      {nearby500mAlert.shops.length > 0
+                        ? `Other assigned shops & outstandings near ${nearby500mAlert.shopName}:`
+                        : `No other assigned dealer shops found within 500m of ${nearby500mAlert.shopName}.`}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNearby500mAlert(null)}
+                  className="w-7 h-7 rounded-lg hover:bg-muted flex items-center justify-center text-muted-foreground hover:text-foreground transition flex-shrink-0"
+                  aria-label="Dismiss nearby shops notification"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {nearby500mAlert.shops.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-48 overflow-y-auto pr-0.5">
+                  {nearby500mAlert.shops.map((ns) => {
+                    const nsDue = Number(ns.outstandingAmount ?? 0);
+                    return (
+                      <div
+                        key={ns.shopId}
+                        className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl border border-border/80 bg-background/70"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-foreground truncate">{ns.name}</p>
+                          <div className="flex items-center gap-2 text-[11px] mt-0.5">
+                            <span className="text-blue-500 font-medium">
+                              {formatDistance(ns.distanceMeters)}
+                            </span>
+                            <span className="text-muted-foreground">•</span>
+                            <span
+                              className={`font-bold tabular-nums ${
+                                nsDue > 0 ? 'text-rose-500' : 'text-emerald-500'
+                              }`}
+                            >
+                              {nsDue > 0 ? `Due ${formatINR(nsDue)}` : 'Settled'}
+                            </span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedShopId(ns.shopId);
+                            if (isPhoneFrame) setMobileSection('overview');
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold whitespace-nowrap flex-shrink-0 transition"
+                        >
+                          Select
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* 4. Responsive Workspace */}
         {activeShop &&
@@ -1729,6 +2172,28 @@ export const SalesmanPortal = () => {
               </div>
             </div>
           ))}
+
+        {!activeShop && (
+          <Card className="border-border/80">
+            <CardContent className="py-14 px-6 text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-primary/10 border border-primary/20 text-primary flex items-center justify-center mx-auto">
+                <MapPin className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-base font-semibold text-foreground">
+                  {assignedAreas.length > 0
+                    ? `No shops found in ${assignedAreas.join(', ')}`
+                    : 'No shops available in this company'}
+                </h3>
+                <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto">
+                  {assignedAreas.length > 0
+                    ? 'Ask your Administrator to verify your assigned area or upload a Tally Receivables PDF containing shops in this zone.'
+                    : 'Ask your Administrator to upload a Tally Receivables PDF under Tally Receivables first.'}
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+        )}
       </div>
     </div>
   );

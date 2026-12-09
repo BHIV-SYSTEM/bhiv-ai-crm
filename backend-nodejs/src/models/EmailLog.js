@@ -1,6 +1,13 @@
 import mongoose from 'mongoose';
+import { DEFAULT_TENANT_ID } from '../config/constants.js';
 
 const emailLogSchema = new mongoose.Schema({
+  tenant_id: {
+    type: String,
+    default: DEFAULT_TENANT_ID,
+    index: true,
+    trim: true
+  },
   recipient: {
     type: String,
     required: true,

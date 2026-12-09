@@ -65,7 +65,7 @@ export const salesmanAuth = async (req, res, next) => {
       });
     }
 
-    if (!['salesman', 'admin', 'manager'].includes(user.role)) {
+    if (!['salesman', 'admin', 'manager', 'super_admin'].includes(user.role)) {
       return res.status(403).json({
         success: false,
         message: 'Salesman, Admin, or Manager access is required.',

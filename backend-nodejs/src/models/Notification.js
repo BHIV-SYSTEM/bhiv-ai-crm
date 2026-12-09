@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { DEFAULT_TENANT_ID } from '../config/constants.js';
 
 /**
  * Notification — SETU-side, per-user inbox entries.
@@ -13,6 +14,12 @@ import mongoose from 'mongoose';
  */
 const notificationSchema = new mongoose.Schema(
   {
+    tenant_id: {
+      type: String,
+      default: DEFAULT_TENANT_ID,
+      index: true,
+      trim: true,
+    },
     userId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',

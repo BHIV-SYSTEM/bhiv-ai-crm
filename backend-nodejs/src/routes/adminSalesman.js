@@ -5,6 +5,7 @@ import { protect } from '../middleware/auth.js';
 import { isAdminOrManager } from '../middleware/authorize.js';
 import { USER_ROLES } from '../config/constants.js';
 import { getPdfShopsList } from '../services/salesmanService.js';
+import { resolveRequestTenantId, canAccessTenantDoc } from '../utils/tenantScope.js';
 
 const router = express.Router();
 
@@ -20,9 +21,18 @@ router.get('/summary', async (req, res) => {
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
 
+    const tenantId = resolveRequestTenantId(req, { allowAllForSuperAdmin: true });
+    const visitFilter = tenantId ? { tenantId } : {};
+    const salesmanFilter = {
+      role: USER_ROLES.SALESMAN,
+      ...(tenantId ? { tenant_id: tenantId } : {}),
+    };
+
     const [allVisits, salesmen] = await Promise.all([
-      SalesmanVisit.find({}).lean(),
-      User.find({ role: USER_ROLES.SALESMAN }).select('name email isActive lastLogin').lean(),
+      SalesmanVisit.find(visitFilter).lean(),
+      User.find(salesmanFilter)
+        .select('name email isActive lastLogin tenant_id assignedAreas territoryLocation dutyStatus')
+        .lean(),
     ]);
 
     let todayCheckIns = 0;
@@ -53,11 +63,16 @@ router.get('/summary', async (req, res) => {
       }
     }
 
+    const onDutyCount = salesmen.filter((s) => s.dutyStatus?.isOnDuty !== false).length;
+    const offDutyCount = salesmen.filter((s) => s.dutyStatus?.isOnDuty === false).length;
+
     return res.json({
       success: true,
       summary: {
         totalSalesmen: salesmen.length,
         activeSalesmenToday: activeSalesmenToday.size,
+        onDutyCount,
+        offDutyCount,
         todayCheckIns,
         totalVisits: allVisits.length,
         photosCount,
@@ -82,7 +97,8 @@ router.get('/summary', async (req, res) => {
 router.get('/visits', async (req, res) => {
   try {
     const { salesmanId, shopId, status, date, search } = req.query;
-    const query = {};
+    const tenantId = resolveRequestTenantId(req, { allowAllForSuperAdmin: true });
+    const query = tenantId ? { tenantId } : {};
 
     if (salesmanId) query.salesmanId = salesmanId;
     if (shopId) query.shopId = shopId;
@@ -129,9 +145,11 @@ router.get('/visits', async (req, res) => {
  */
 router.get('/shops', async (req, res) => {
   try {
+    const tenantId = resolveRequestTenantId(req, { allowAllForSuperAdmin: false });
+    const visitFilter = tenantId ? { tenantId } : {};
     const [{ shops }, visits] = await Promise.all([
-      getPdfShopsList(),
-      SalesmanVisit.find({}).populate('salesmanId', 'name email').sort({ createdAt: -1 }).lean(),
+      getPdfShopsList(tenantId),
+      SalesmanVisit.find(visitFilter).populate('salesmanId', 'name email').sort({ createdAt: -1 }).lean(),
     ]);
 
     const visitsByShop = new Map();
@@ -192,6 +210,12 @@ router.patch('/visits/:visitId/order-notes/:noteId', async (req, res) => {
         message: 'Visit not found.',
       });
     }
+    if (!canAccessTenantDoc(req, visit)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: visit belongs to another company.',
+      });
+    }
 
     const note = (visit.orderNotes || []).find((n) => n.orderNoteId === req.params.noteId);
     if (!note) {
@@ -217,6 +241,86 @@ router.patch('/visits/:visitId/order-notes/:noteId', async (req, res) => {
     return res.status(500).json({
       success: false,
       message: error.message || 'Failed to update order note status.',
+    });
+  }
+});
+
+/**
+ * PUT /api/admin/salesman/:salesmanId/area
+ * Admin updates a salesman's assigned area(s) and base territory coordinates/location.
+ */
+router.put('/:salesmanId/area', async (req, res) => {
+  try {
+    const salesman = await User.findById(req.params.salesmanId);
+    if (!salesman || salesman.role !== USER_ROLES.SALESMAN) {
+      return res.status(404).json({
+        success: false,
+        message: 'Salesman account not found.',
+      });
+    }
+
+    if (!canAccessTenantDoc(req, salesman, 'tenant_id')) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: salesman belongs to another company.',
+      });
+    }
+
+    const { assignedAreas, territoryLocation } = req.body ?? {};
+    if (assignedAreas !== undefined) {
+      const list = Array.isArray(assignedAreas)
+        ? assignedAreas
+        : typeof assignedAreas === 'string'
+          ? assignedAreas.split(',')
+          : [];
+      const seen = new Set();
+      const cleaned = [];
+      for (const item of list) {
+        const val = String(item || '').trim();
+        if (val && !seen.has(val.toLowerCase())) {
+          seen.add(val.toLowerCase());
+          cleaned.push(val);
+        }
+      }
+      salesman.assignedAreas = cleaned;
+    }
+
+    if (territoryLocation && typeof territoryLocation === 'object') {
+      const lat =
+        territoryLocation.lat !== undefined &&
+        territoryLocation.lat !== '' &&
+        territoryLocation.lat !== null
+          ? Number(territoryLocation.lat)
+          : undefined;
+      const lng =
+        territoryLocation.lng !== undefined &&
+        territoryLocation.lng !== '' &&
+        territoryLocation.lng !== null
+          ? Number(territoryLocation.lng)
+          : undefined;
+      const radiusKm =
+        territoryLocation.radiusKm !== undefined
+          ? Math.max(0.5, Math.min(200, Number(territoryLocation.radiusKm) || 5))
+          : salesman.territoryLocation?.radiusKm || 5;
+
+      salesman.territoryLocation = {
+        label: String(territoryLocation.label ?? salesman.territoryLocation?.label ?? '').trim(),
+        radiusKm,
+        ...(Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : {}),
+      };
+    }
+
+    await salesman.save();
+
+    return res.json({
+      success: true,
+      message: `Updated territory assignment for ${salesman.name}.`,
+      salesman: salesman.toPublicJSON(),
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to update salesman territory.',
     });
   }
 });

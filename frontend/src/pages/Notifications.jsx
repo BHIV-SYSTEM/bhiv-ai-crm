@@ -1,427 +1,494 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { 
-  Bell, AlertTriangle, CheckCircle, Info, XCircle,
-  Settings, Filter, CheckCheck, RefreshCw
+import toast from 'react-hot-toast';
+import {
+  Bell,
+  AlertTriangle,
+  CheckCircle,
+  Info,
+  XCircle,
+  Settings,
+  CheckCheck,
+  RefreshCw,
+  Search,
+  ChevronDown,
+  ArrowRight,
+  Clock,
 } from 'lucide-react';
-import Card, { CardHeader, CardTitle, CardContent } from '../components/common/ui/Card';
-import MetricCard from '../components/common/charts/MetricCard';
-import Button from '../components/common/ui/Button';
-import Badge from '../components/common/ui/Badge';
-import Alert from '../components/common/ui/Alert';
-import { LoadingSpinner } from '../components/common/ui/Spinner';
+import Card, { CardContent } from '@/components/common/ui/Card';
+import MetricCard from '@/components/common/charts/MetricCard';
+import Button from '@/components/common/ui/Button';
+import Badge from '@/components/common/ui/Badge';
 import { formatRelativeTime } from '@/utils/dateUtils';
-import { dashboardAPI } from '../services/api/dashboardAPI';
-import { notificationAPI } from '../services/api/notificationAPI';
-
+import { dashboardAPI } from '@/services/api/dashboardAPI';
+import { notificationAPI } from '@/services/api/notificationAPI';
 import { deviceNotificationService } from '@/services/deviceNotificationService';
+import { useAuth } from '@/context/MongoAuthContext';
+import { cn } from '@/utils/helpers';
 
 export const Notifications = () => {
   const navigate = useNavigate();
+  const { user } = useAuth();
+
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [markingAll, setMarkingAll] = useState(false);
+  const [testingPush, setTestingPush] = useState(false);
+
   const [notifications, setNotifications] = useState([]);
   const [filter, setFilter] = useState('all'); // all, unread, read
-  const [metrics, setMetrics] = useState({
-    total: 0,
-    unread: 0,
-    today: 0,
-    critical: 0,
-  });
+  const [severityFilter, setSeverityFilter] = useState('all');
+  const [searchQuery, setSearchQuery] = useState('');
 
-  // Fetch alerts from backend & local storage
-  const fetchNotifications = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError(null);
+  const readStorageKey = useMemo(() => {
+    const tenantId =
+      localStorage.getItem('setu_active_tenant') || user?.tenant_id || 'default';
+    return `setu_read_alert_ids_${tenantId}_${user?.id || user?._id || 'user'}`;
+  }, [user?.tenant_id, user?.id, user?._id]);
 
-      let alerts = [];
+  const fetchNotifications = useCallback(
+    async (isManual = false) => {
       try {
-        const response = await dashboardAPI.getAlerts();
-        const rawAlerts = response.data?.data?.alerts || response.data?.alerts || (Array.isArray(response.data) ? response.data : []);
-        alerts = Array.isArray(rawAlerts) ? rawAlerts : [];
+        if (isManual) setRefreshing(true);
+        else setLoading(true);
+
+        const readIds = new Set(JSON.parse(localStorage.getItem(readStorageKey) || '[]'));
+
+        const [alertsRes, personalRes] = await Promise.allSettled([
+          dashboardAPI.getAlerts(),
+          notificationAPI.list({ limit: 50 }),
+        ]);
+
+        const apiAlerts = [];
+        if (alertsRes.status === 'fulfilled') {
+          const rawAlerts =
+            alertsRes.value?.data?.data?.alerts || alertsRes.value?.data?.alerts || [];
+          (Array.isArray(rawAlerts) ? rawAlerts : [])
+            // Exclude unplugged field_proof / storefront OCR review alerts
+            .filter((a) => a.type !== 'field_proof' && a.type !== 'field_arrival')
+            .forEach((alert, index) => {
+              const id =
+                alert.id ||
+                (alert.productId ? `low_stock_${alert.productId}` : null) ||
+                (alert.requestId ? `restock_${alert.requestId}` : null) ||
+                (alert.type === 'pending_orders' ? `pending_orders_${alert.count ?? index}` : null) ||
+                `api_alert_${index + 1}`;
+              apiAlerts.push({
+                id,
+                type:
+                  alert.severity === 'critical'
+                    ? 'error'
+                    : alert.severity === 'high' || alert.severity === 'warning'
+                      ? 'warning'
+                      : alert.severity === 'medium' || alert.severity === 'info'
+                        ? 'info'
+                        : 'success',
+                title: alert.title || alert.type?.replace(/_/g, ' ') || 'System Alert',
+                message: alert.message || alert.description || '',
+                timestamp: alert.timestamp ? new Date(alert.timestamp) : new Date(),
+                read: Boolean(alert.read || readIds.has(id)),
+                severity: alert.severity || 'medium',
+                targetUrl: alert.targetUrl || null,
+              });
+            });
+        }
+
+        const personalNotifications = [];
+        if (personalRes.status === 'fulfilled') {
+          const rows = personalRes.value?.data?.data || [];
+          (Array.isArray(rows) ? rows : []).forEach((n) => {
+            const id = n._id || n.id;
+            personalNotifications.push({
+              id,
+              _isPersonal: true,
+              type:
+                n.level === 'critical' || n.level === 'error'
+                  ? 'error'
+                  : n.level === 'warning'
+                    ? 'warning'
+                    : 'info',
+              title: n.title || 'Notification',
+              message: n.body || n.message || '',
+              timestamp: n.createdAt ? new Date(n.createdAt) : new Date(),
+              read: Boolean(n.read || readIds.has(id)),
+              severity: n.level || 'info',
+              targetUrl: n.url || null,
+            });
+          });
+        }
+
+        const merged = [...personalNotifications, ...apiAlerts].sort(
+          (a, b) => b.timestamp.getTime() - a.timestamp.getTime()
+        );
+        setNotifications(merged);
+
+        const unreadCount = merged.filter((n) => !n.read).length;
+        localStorage.setItem('setu_unread_alerts', String(unreadCount));
+        deviceNotificationService.syncAndPushNewNotifications(merged);
+
+        if (isManual) {
+          toast.success('Alerts refreshed');
+        }
       } catch (err) {
-        console.warn('Backend API alerts unavailable, loading local alerts:', err);
+        toast.error(err.response?.data?.message || err.message || 'Failed to load alerts');
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
       }
-
-      const readIds = new Set(JSON.parse(localStorage.getItem('setu_read_alert_ids') || '[]'));
-
-      // Transform backend alerts to notifications format
-      const formattedApiAlerts = alerts.map((alert, index) => {
-        const id =
-          alert.id ||
-          (alert.productId ? `low_stock_${alert.productId}` : null) ||
-          (alert.requestId ? `restock_${alert.requestId}` : null) ||
-          (alert.type === 'pending_orders' ? `pending_orders_${alert.count ?? index}` : null) ||
-          `api_alert_${index + 1}`;
-        const isRead = alert.read || readIds.has(id);
-        return {
-          id: id,
-          type: alert.severity === 'critical' ? 'error' :
-                alert.severity === 'high' ? 'warning' :
-                alert.severity === 'medium' ? 'info' : 'success',
-          title: alert.title || alert.message || 'Alert',
-          message: alert.message || alert.description || '',
-          timestamp: alert.timestamp ? new Date(alert.timestamp) : new Date(),
-          read: isRead,
-          severity: alert.severity || 'medium',
-          taskId: alert.taskId || null,
-          storeName: alert.storeName || null,
-          targetUrl: alert.targetUrl || (alert.taskId ? `/field-reviews?taskId=${alert.taskId}` : null),
-        };
-      });
-
-      // Load custom notifications from localStorage (e.g. OCR Storefront Verifications)
-      const customAlerts = JSON.parse(localStorage.getItem('setu_custom_notifications') || '[]');
-      const formattedCustomAlerts = customAlerts.map((n) => ({
-        ...n,
-        read: n.read || readIds.has(n.id),
-        timestamp: new Date(n.timestamp),
-      }));
-
-      // Per-user operational notifications from the backend (order shipped,
-      // parcel assigned to a seller, etc). These carry a server-side read
-      // flag; sellers in particular receive their "new work" assignments here.
-      let personalNotifications = [];
-      try {
-        const res = await notificationAPI.list({ limit: 50 });
-        const rows = res.data?.data || [];
-        personalNotifications = (Array.isArray(rows) ? rows : []).map((n) => ({
-          id: n._id || n.id,
-          _isPersonal: true,
-          type: n.level === 'critical' || n.level === 'error' ? 'error' :
-                n.level === 'warning' ? 'warning' : 'info',
-          title: n.title || 'Notification',
-          message: n.body || n.message || '',
-          timestamp: n.createdAt ? new Date(n.createdAt) : new Date(),
-          read: !!n.read,
-          severity: n.level || 'info',
-        }));
-      } catch (err) {
-        console.warn('Per-user notifications unavailable:', err);
-      }
-
-      const allNotifications = [...personalNotifications, ...formattedCustomAlerts, ...formattedApiAlerts];
-
-      setNotifications(allNotifications);
-
-      // Calculate metrics
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const todayAlerts = allNotifications.filter(n => n.timestamp >= today);
-      const unreadAlerts = allNotifications.filter(n => !n.read);
-      const criticalAlerts = allNotifications.filter(n => n.severity === 'critical');
-
-      const unreadCount = unreadAlerts.length;
-      localStorage.setItem('setu_unread_alerts', String(unreadCount));
-
-      setMetrics({
-        total: allNotifications.length,
-        unread: unreadCount,
-        today: todayAlerts.length,
-        critical: criticalAlerts.length,
-      });
-
-      // Automatically sync unread alerts with hardware device push notification
-      deviceNotificationService.syncAndPushNewNotifications(allNotifications);
-
-    } catch (err) {
-      console.error('Error fetching notifications:', err);
-      setError(err.response?.data?.detail || err.message || 'Failed to load notifications');
-      setNotifications([]);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    [readStorageKey]
+  );
 
   useEffect(() => {
-    fetchNotifications();
-    const handleUpdate = () => fetchNotifications();
+    fetchNotifications(false);
+    const handleUpdate = () => fetchNotifications(false);
     window.addEventListener('setu_alerts_updated', handleUpdate);
-    
-    // Auto-refresh every 30 seconds
-    const interval = setInterval(() => {
-      fetchNotifications();
-    }, 30000);
-
     return () => {
       window.removeEventListener('setu_alerts_updated', handleUpdate);
-      clearInterval(interval);
     };
   }, [fetchNotifications]);
 
-  const getIcon = (type) => {
-    const icons = {
-      warning: AlertTriangle,
-      success: CheckCircle,
-      info: Info,
-      error: XCircle,
+  const metrics = useMemo(() => {
+    const startOfDay = new Date();
+    startOfDay.setHours(0, 0, 0, 0);
+    return {
+      total: notifications.length,
+      unread: notifications.filter((n) => !n.read).length,
+      today: notifications.filter((n) => n.timestamp >= startOfDay).length,
+      critical: notifications.filter(
+        (n) => n.severity === 'critical' || n.type === 'error'
+      ).length,
     };
-    return icons[type] || Info;
-  };
-
-  const getVariant = (type) => {
-    const variants = {
-      warning: 'warning',
-      success: 'success',
-      info: 'info',
-      error: 'destructive',
-    };
-    return variants[type] || 'default';
-  };
+  }, [notifications]);
 
   const handleMarkAllRead = async () => {
-    const allIds = notifications.map(n => n.id);
-    const existing = new Set(JSON.parse(localStorage.getItem('setu_read_alert_ids') || '[]'));
-    allIds.forEach(id => existing.add(id));
-    localStorage.setItem('setu_read_alert_ids', JSON.stringify(Array.from(existing)));
-
-    const updated = notifications.map(n => ({ ...n, read: true }));
-    setNotifications(updated);
-    setMetrics(prev => ({
-      ...prev,
-      unread: 0
-    }));
-
-    // Update custom notifications in localStorage
-    const customAlerts = JSON.parse(localStorage.getItem('setu_custom_notifications') || '[]');
-    const readCustom = customAlerts.map(n => ({ ...n, read: true }));
-    localStorage.setItem('setu_custom_notifications', JSON.stringify(readCustom));
-    localStorage.setItem('setu_unread_alerts', '0');
-
+    if (notifications.length === 0) return;
     try {
-      await notificationAPI.markAllRead();
-    } catch {
-      // Best-effort if backend notifications unavailable
-    }
+      setMarkingAll(true);
+      const existing = new Set(JSON.parse(localStorage.getItem(readStorageKey) || '[]'));
+      notifications.forEach((n) => existing.add(n.id));
+      localStorage.setItem(readStorageKey, JSON.stringify(Array.from(existing)));
+      localStorage.setItem('setu_unread_alerts', '0');
 
-    window.dispatchEvent(new Event('setu_alerts_updated'));
+      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+      await notificationAPI.markAllRead().catch(() => {});
+      window.dispatchEvent(new Event('setu_alerts_updated'));
+      toast.success('All notifications marked as read');
+    } finally {
+      setMarkingAll(false);
+    }
   };
 
   const handleTestDeviceNotification = async () => {
-    await deviceNotificationService.requestPermission();
-    deviceNotificationService.sendTestNotification();
+    try {
+      setTestingPush(true);
+      await deviceNotificationService.requestPermission();
+      deviceNotificationService.sendTestNotification();
+      await notificationAPI.sendTestPush().catch(() => {});
+      toast.success('Test device notification dispatched');
+      await fetchNotifications(false);
+    } catch {
+      toast.error('Unable to dispatch test push notification');
+    } finally {
+      setTestingPush(false);
+    }
   };
 
   const handleNotificationClick = async (notification) => {
-    // 1. Persistently mark notification as read
-    const readIds = new Set(JSON.parse(localStorage.getItem('setu_read_alert_ids') || '[]'));
+    const readIds = new Set(JSON.parse(localStorage.getItem(readStorageKey) || '[]'));
     readIds.add(notification.id);
-    localStorage.setItem('setu_read_alert_ids', JSON.stringify(Array.from(readIds)));
+    localStorage.setItem(readStorageKey, JSON.stringify(Array.from(readIds)));
 
     if (notification._isPersonal && notification.id) {
       notificationAPI.markRead(notification.id).catch(() => {});
     }
 
-    const updated = notifications.map(n => n.id === notification.id ? { ...n, read: true } : n);
+    const updated = notifications.map((n) =>
+      n.id === notification.id ? { ...n, read: true } : n
+    );
     setNotifications(updated);
-    
-    const unreadCount = updated.filter(n => !n.read).length;
-    setMetrics(prev => ({
-      ...prev,
-      unread: unreadCount
-    }));
-    localStorage.setItem('setu_unread_alerts', String(unreadCount));
-
+    localStorage.setItem('setu_unread_alerts', String(updated.filter((n) => !n.read).length));
     window.dispatchEvent(new Event('setu_alerts_updated'));
 
-    // 2. Intelligently route to corresponding feature page
-    const titleLower = (notification.title || '').toLowerCase();
-    const msgLower = (notification.message || '').toLowerCase();
-
-    if (notification.targetUrl) {
+    if (notification.targetUrl && !notification.targetUrl.includes('/field-reviews')) {
       navigate(notification.targetUrl);
-    } else if (notification.taskId) {
-      navigate(`/field-reviews?taskId=${encodeURIComponent(notification.taskId)}`);
-    } else if (
-      titleLower.includes('proof') ||
-      titleLower.includes('storefront') ||
-      titleLower.includes('signboard') ||
-      titleLower.includes('arrival') ||
-      msgLower.includes('storefront') ||
-      msgLower.includes('signboard') ||
-      msgLower.includes('field agent')
-    ) {
-      navigate('/field-reviews');
-    } else if (titleLower.includes('ocr') || msgLower.includes('ocr') || msgLower.includes('bright connection') || msgLower.includes('raj prajapati') || msgLower.includes('rajesh')) {
+      return;
+    }
+
+    const text = `${notification.title || ''} ${notification.message || ''}`.toLowerCase();
+    if (text.includes('salesman') || text.includes('checkin') || text.includes('payment') || text.includes('visit')) {
+      navigate('/salesman-tracking');
+    } else if (text.includes('tally') || text.includes('receivable') || text.includes('ledger')) {
       navigate('/bright-connection');
-    } else if (titleLower.includes('order') || msgLower.includes('order') || msgLower.includes('dispatched') || msgLower.includes('waiting')) {
+    } else if (text.includes('order') || text.includes('dispatch') || text.includes('shipment')) {
       navigate('/logistics');
-    } else if (titleLower.includes('stock') || titleLower.includes('product') || msgLower.includes('stock') || msgLower.includes('restock')) {
-      navigate('/inventory');
-    } else {
-      navigate('/field-reviews');
+    } else if (text.includes('stock') || text.includes('product') || text.includes('restock')) {
+      navigate('/products');
     }
   };
 
-  const filteredNotifications = filter === 'all' 
-    ? notifications 
-    : filter === 'unread' 
-    ? notifications.filter(n => !n.read)
-    : notifications.filter(n => n.read);
+  const filteredNotifications = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return notifications.filter((n) => {
+      if (filter === 'unread' && n.read) return false;
+      if (filter === 'read' && !n.read) return false;
+      if (severityFilter === 'critical' && n.severity !== 'critical' && n.type !== 'error') {
+        return false;
+      }
+      if (severityFilter === 'warning' && n.type !== 'warning') return false;
+      if (severityFilter === 'info' && n.type !== 'info' && n.type !== 'success') return false;
+      if (!q) return true;
+      return (
+        n.title?.toLowerCase().includes(q) ||
+        n.message?.toLowerCase().includes(q)
+      );
+    });
+  }, [notifications, filter, severityFilter, searchQuery]);
 
-  if (loading) {
-    return <LoadingSpinner text="Loading notifications..." />;
-  }
+  const getIcon = (type) => {
+    if (type === 'warning') return AlertTriangle;
+    if (type === 'success') return CheckCircle;
+    if (type === 'error') return XCircle;
+    return Info;
+  };
+
+  const getIconStyle = (type) => {
+    if (type === 'warning') return 'bg-amber-500/10 text-amber-500 border-amber-500/20';
+    if (type === 'success') return 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20';
+    if (type === 'error') return 'bg-rose-500/10 text-rose-500 border-rose-500/20';
+    return 'bg-primary/10 text-primary border-primary/20';
+  };
+
+  const tabs = [
+    { id: 'all', label: `All (${notifications.length})` },
+    { id: 'unread', label: `Unread (${metrics.unread})` },
+    { id: 'read', label: `Read (${notifications.length - metrics.unread})` },
+  ];
 
   return (
     <div className="space-y-6 animate-fade-in">
-      {/* Page Header */}
-      <div className="flex items-center justify-between">
+      {/* Unified Header */}
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-heading font-bold tracking-tight">Alert Management</h1>
-          <p className="text-muted-foreground mt-1">
-            View and manage system notifications and hardware device push alerts
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl sm:text-3xl font-heading font-bold tracking-tight text-foreground">
+              Alert Management
+            </h1>
+            <Badge variant={metrics.unread > 0 ? 'accent' : 'success'} className="text-[11px] font-semibold">
+              {metrics.unread} Unread
+            </Badge>
+          </div>
+          <p className="text-sm text-muted-foreground mt-1">
+            Monitor real-time operational alerts, stock warnings, and push device notifications.
           </p>
         </div>
-        <div className="flex items-center gap-3">
-          <Button variant="outline" size="sm" onClick={handleTestDeviceNotification}>
-            <Bell className="h-4 w-4 mr-2 text-primary animate-pulse" />
-            Test Device Push
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleTestDeviceNotification}
+            disabled={testingPush}
+            className="gap-2 whitespace-nowrap shrink-0"
+          >
+            <Bell className={cn('h-4 w-4 text-primary', testingPush && 'animate-pulse')} />
+            {testingPush ? 'Sending...' : 'Test Push'}
           </Button>
-          <Button variant="outline" size="sm" onClick={fetchNotifications}>
-            <RefreshCw className="h-4 w-4 mr-2" />
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => fetchNotifications(true)}
+            disabled={refreshing}
+            className="gap-2 whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className={cn('h-4 w-4', refreshing && 'animate-spin')} />
             Refresh
           </Button>
-          <Button variant="outline" onClick={handleMarkAllRead}>
-            <CheckCheck className="h-4 w-4 mr-2" />
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleMarkAllRead}
+            disabled={markingAll || metrics.unread === 0}
+            className="gap-2 whitespace-nowrap shrink-0"
+          >
+            <CheckCheck className="h-4 w-4" />
             Mark All Read
           </Button>
-          <Button onClick={() => navigate('/settings')}>
-            <Settings className="h-4 w-4 mr-2" />
-            Settings
+          <Button
+            size="sm"
+            onClick={() => navigate('/settings')}
+            className="gap-2 whitespace-nowrap shrink-0"
+          >
+            <Settings className="h-4 w-4" />
+            Preferences
           </Button>
         </div>
       </div>
 
-      {/* Error Alert */}
-      {error && (
-        <Alert variant="destructive" onClose={() => setError(null)}>
-          <AlertTriangle className="h-4 w-4 mr-2" />
-          {error}
-        </Alert>
+      {/* KPI Cards */}
+      {loading && notifications.length === 0 ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          {[1, 2, 3, 4].map((idx) => (
+            <div key={idx} className="h-28 rounded-xl border border-border bg-card animate-pulse" />
+          ))}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          <MetricCard
+            title="Total Notifications"
+            value={metrics.total.toLocaleString()}
+            icon={Bell}
+            variant="primary"
+          />
+          <MetricCard
+            title="Unread"
+            value={metrics.unread.toLocaleString()}
+            icon={Clock}
+            variant="accent"
+          />
+          <MetricCard
+            title="Today"
+            value={metrics.today.toLocaleString()}
+            icon={CheckCircle}
+            variant="secondary"
+          />
+          <MetricCard
+            title="Critical"
+            value={metrics.critical.toLocaleString()}
+            icon={AlertTriangle}
+            variant="rose"
+          />
+        </div>
       )}
 
-      {/* Metrics */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <MetricCard
-          title="Total Notifications"
-          value={metrics.total.toLocaleString()}
-          icon={Bell}
-          variant="primary"
-        />
-        <MetricCard
-          title="Unread"
-          value={metrics.unread.toLocaleString()}
-          icon={Bell}
-          variant="warning"
-        />
-        <MetricCard
-          title="Today"
-          value={metrics.today.toLocaleString()}
-          icon={Bell}
-          variant="accent"
-        />
-        <MetricCard
-          title="Critical"
-          value={metrics.critical.toLocaleString()}
-          icon={AlertTriangle}
-          variant="destructive"
-        />
-      </div>
+      {/* Filter Tabs + Search Bar */}
+      <div className="space-y-4">
+        <div className="border-b border-border overflow-x-auto">
+          <div className="flex items-center gap-1 min-w-max">
+            {tabs.map((tab) => {
+              const isActive = filter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFilter(tab.id)}
+                  className={cn(
+                    'px-4 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap',
+                    isActive
+                      ? 'border-primary text-primary'
+                      : 'border-transparent text-muted-foreground hover:text-foreground hover:border-border'
+                  )}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
-      {/* Filter Tabs */}
-      <div className="flex items-center gap-2 border-b border-border">
-        <button
-          onClick={() => setFilter('all')}
-          className={`px-4 py-2 font-medium transition-colors ${
-            filter === 'all'
-              ? 'border-b-2 border-primary text-primary'
-              : 'text-muted-foreground hover:text-foreground'
-          }`}
-        >
-          All ({notifications.length})
-        </button>
-        <button
-          onClick={() => setFilter('unread')}
-          className={`px-4 py-2 font-medium transition-colors ${
-            filter === 'unread'
-              ? 'border-b-2 border-primary text-primary'
-              : 'text-muted-foreground hover:text-foreground'
-          }`}
-        >
-          Unread ({notifications.filter(n => !n.read).length})
-        </button>
-        <button
-          onClick={() => setFilter('read')}
-          className={`px-4 py-2 font-medium transition-colors ${
-            filter === 'read'
-              ? 'border-b-2 border-primary text-primary'
-              : 'text-muted-foreground hover:text-foreground'
-          }`}
-        >
-          Read ({notifications.filter(n => n.read).length})
-        </button>
+        <Card>
+          <CardContent className="p-3.5">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+              <div className="relative flex-1">
+                <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search notifications by title or message..."
+                  className="w-full h-10 pl-9 pr-4 rounded-lg border border-input bg-background text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                />
+              </div>
+
+              <div className="relative w-full sm:w-44">
+                <select
+                  value={severityFilter}
+                  onChange={(e) => setSeverityFilter(e.target.value)}
+                  className="w-full h-10 pl-3.5 pr-9 rounded-lg border border-input bg-background text-sm text-foreground appearance-none focus:outline-none focus:ring-2 focus:ring-ring"
+                >
+                  <option value="all">All Severities</option>
+                  <option value="critical">Critical</option>
+                  <option value="warning">Warnings</option>
+                  <option value="info">Updates & Info</option>
+                </select>
+                <ChevronDown className="h-4 w-4 text-muted-foreground absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
+            </div>
+          </CardContent>
+        </Card>
       </div>
 
       {/* Notifications List */}
       <Card>
-        <CardContent className="pt-6">
-          <div className="space-y-3">
-            {filteredNotifications.map((notification) => {
-              const Icon = getIcon(notification.type);
-              return (
-                <div
-                  key={notification.id}
-                  onClick={() => handleNotificationClick(notification)}
-                  className={`flex items-start gap-4 p-4 rounded-lg border transition-all cursor-pointer hover:border-primary/50 hover:shadow-md ${
-                    notification.read
-                      ? 'bg-muted/30 border-border opacity-75'
-                      : 'bg-background border-primary/30 shadow-sm'
-                  }`}
-                >
-                  <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${
-                    notification.type === 'warning' ? 'bg-warning/10' :
-                    notification.type === 'success' ? 'bg-success/10' :
-                    notification.type === 'error' ? 'bg-destructive/10' :
-                    'bg-primary/10'
-                  }`}>
-                    <Icon className={`h-5 w-5 ${
-                      notification.type === 'warning' ? 'text-warning' :
-                      notification.type === 'success' ? 'text-success' :
-                      notification.type === 'error' ? 'text-destructive' :
-                      'text-primary'
-                    }`} />
-                  </div>
-                  <div className="flex-1">
-                    <div className="flex items-center justify-between mb-1">
-                      <h3 className="font-semibold">{notification.title}</h3>
-                      {!notification.read && (
-                        <Badge variant="primary" className="text-xs">New</Badge>
-                      )}
-                    </div>
-                    <p className="text-sm text-muted-foreground mb-2">{notification.message}</p>
-                    <div className="flex items-center justify-between mt-2 pt-2 border-t border-border/40 text-xs">
-                      <span className="text-muted-foreground">
-                        {formatRelativeTime(notification.timestamp)}
-                      </span>
-                      <span className="font-bold text-primary hover:underline flex items-center gap-1">
-                        {notification.taskId || notification.targetUrl?.includes('/field-reviews')
-                          ? 'Review Store Proof & Accept →'
-                          : 'View Page Details →'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-            {filteredNotifications.length === 0 && (
-              <div className="text-center py-12">
-                <Bell className="h-12 w-12 mx-auto text-muted-foreground mb-4" />
-                <p className="text-muted-foreground">No notifications found</p>
+        <CardContent className="p-5">
+          {filteredNotifications.length === 0 ? (
+            <div className="py-14 flex flex-col items-center justify-center text-center px-6">
+              <div className="w-14 h-14 rounded-2xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center mb-4">
+                <Bell className="h-7 w-7" />
               </div>
-            )}
-          </div>
+              <h3 className="text-lg font-semibold text-foreground">
+                {notifications.length === 0 ? 'All caught up!' : 'No matching notifications'}
+              </h3>
+              <p className="text-sm text-muted-foreground mt-1 max-w-md">
+                {notifications.length === 0
+                  ? 'No active operational alerts for this workspace yet. Salesman visits, stock warnings, and order dispatches will appear here.'
+                  : 'Try switching tabs or clearing your search and severity filters.'}
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {filteredNotifications.map((notification) => {
+                const Icon = getIcon(notification.type);
+                return (
+                  <div
+                    key={notification.id}
+                    onClick={() => handleNotificationClick(notification)}
+                    className={cn(
+                      'flex items-start gap-4 p-4 rounded-xl border transition-all cursor-pointer group',
+                      notification.read
+                        ? 'bg-muted/20 border-border/70 opacity-80 hover:opacity-100'
+                        : 'bg-card border-primary/35 hover:border-primary/60 shadow-xs'
+                    )}
+                  >
+                    <div
+                      className={cn(
+                        'w-10 h-10 rounded-xl border flex items-center justify-center shrink-0',
+                        getIconStyle(notification.type)
+                      )}
+                    >
+                      <Icon className="h-5 w-5" />
+                    </div>
+
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-start justify-between gap-2 mb-1">
+                        <h3 className="font-semibold text-sm sm:text-base text-foreground capitalize">
+                          {notification.title}
+                        </h3>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {!notification.read && (
+                            <Badge variant="primary" className="text-[11px]">
+                              New
+                            </Badge>
+                          )}
+                        </div>
+                      </div>
+                      <p className="text-xs sm:text-sm text-muted-foreground">
+                        {notification.message}
+                      </p>
+                      <div className="flex items-center justify-between mt-3 pt-2.5 border-t border-border/50 text-xs">
+                        <span className="text-muted-foreground">
+                          {formatRelativeTime(notification.timestamp)}
+                        </span>
+                        <span className="font-medium text-primary inline-flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
+                          View details <ArrowRight className="h-3.5 w-3.5" />
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>

@@ -1,6 +1,13 @@
 import mongoose from 'mongoose';
+import { DEFAULT_TENANT_ID } from '../config/constants.js';
 
 const productSchema = new mongoose.Schema({
+  tenant_id: {
+    type: String,
+    default: DEFAULT_TENANT_ID,
+    index: true,
+    trim: true
+  },
   name: {
     type: String,
     required: [true, 'Product name is required'],
@@ -9,7 +16,6 @@ const productSchema = new mongoose.Schema({
   sku: {
     type: String,
     required: [true, 'SKU is required'],
-    unique: true,
     uppercase: true,
     trim: true
   },
@@ -68,6 +74,7 @@ const productSchema = new mongoose.Schema({
 });
 
 // Index for efficient queries
+productSchema.index({ tenant_id: 1, sku: 1 }, { unique: true });
 productSchema.index({ name: 'text', description: 'text' });
 productSchema.index({ stockQuantity: 1, minThreshold: 1 });
 

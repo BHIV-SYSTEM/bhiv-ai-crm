@@ -1,107 +1,303 @@
 import express from 'express';
 import { body } from 'express-validator';
 import User from '../models/User.js';
+import Company from '../models/Company.js';
 import { protect } from '../middleware/auth.js';
 import { isAdmin } from '../middleware/authorize.js';
 import { validate } from '../middleware/validate.js';
-import { HTTP_STATUS, USER_ROLES } from '../config/constants.js';
+import { HTTP_STATUS, USER_ROLES, DEFAULT_TENANT_ID } from '../config/constants.js';
+import { isSuperAdminUser, resolveRequestTenantId } from '../utils/tenantScope.js';
 
 const router = express.Router();
 
-// All routes require authentication and admin role
+function parseAssignedAreas(raw) {
+  const list = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string'
+      ? raw.split(',')
+      : [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    const cleaned = String(item || '').trim();
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(cleaned);
+    }
+  }
+  return out;
+}
+
+function parseTerritoryLocation(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const label = typeof raw.label === 'string' ? raw.label.trim() : '';
+  const lat = raw.lat !== undefined && raw.lat !== '' && raw.lat !== null ? Number(raw.lat) : undefined;
+  const lng = raw.lng !== undefined && raw.lng !== '' && raw.lng !== null ? Number(raw.lng) : undefined;
+  const radiusKm =
+    raw.radiusKm !== undefined && raw.radiusKm !== '' && raw.radiusKm !== null
+      ? Math.max(0.5, Math.min(200, Number(raw.radiusKm) || 5))
+      : 5;
+
+  const out = { label, radiusKm };
+  if (Number.isFinite(lat) && Number.isFinite(lng)) {
+    out.lat = lat;
+    out.lng = lng;
+  }
+  return out;
+}
+
+// All routes require authentication and Admin / Super Admin role
 router.use(protect);
 
-// @route   GET /api/users
-// @desc    Get all users
+// @route   GET /api/users/stats/summary
+// @desc    Get user statistics (company-scoped for Admin, filterable for Super Admin)
 // @access  Private/Admin
-router.get('/', isAdmin, async (req, res) => {
+router.get('/stats/summary', isAdmin, async (req, res) => {
   try {
-    const { role, search, page = 1, limit = 50 } = req.query;
-    
-    const query = {};
-    
-    if (role) {
-      query.role = role;
-    }
-    
-    if (search) {
-      query.$or = [
-        { name: { $regex: search, $options: 'i' } },
-        { email: { $regex: search, $options: 'i' } }
-      ];
+    const isSuper = isSuperAdminUser(req.user);
+    const scopedTenant = resolveRequestTenantId(req, { allowAllForSuperAdmin: true });
+
+    const baseQuery = {};
+    if (!isSuper) {
+      baseQuery.tenant_id = req.user.tenant_id || DEFAULT_TENANT_ID;
+      baseQuery.role = { $ne: USER_ROLES.SUPER_ADMIN };
+    } else if (scopedTenant) {
+      baseQuery.tenant_id = scopedTenant;
     }
 
-    const users = await User.find(query)
-      .select('-password')
-      .sort({ createdAt: -1 })
-      .limit(parseInt(limit))
-      .skip((parseInt(page) - 1) * parseInt(limit))
-      .populate('createdBy', 'name email');
-
-    const total = await User.countDocuments(query);
+    const [
+      totalUsers,
+      activeUsers,
+      superAdminCount,
+      adminCount,
+      managerCount,
+      salesmanCount,
+      sellerCount,
+      customerCount,
+      fieldAgentCount,
+    ] = await Promise.all([
+      User.countDocuments(baseQuery),
+      User.countDocuments({ ...baseQuery, isActive: true }),
+      isSuper ? User.countDocuments({ ...baseQuery, role: USER_ROLES.SUPER_ADMIN }) : Promise.resolve(0),
+      User.countDocuments({ ...baseQuery, role: USER_ROLES.ADMIN }),
+      User.countDocuments({ ...baseQuery, role: USER_ROLES.MANAGER }),
+      User.countDocuments({ ...baseQuery, role: USER_ROLES.SALESMAN }),
+      User.countDocuments({ ...baseQuery, role: USER_ROLES.SELLER }),
+      User.countDocuments({ ...baseQuery, role: USER_ROLES.CUSTOMER }),
+      User.countDocuments({ ...baseQuery, role: USER_ROLES.FIELD_AGENT }),
+    ]);
 
     res.json({
       success: true,
       data: {
-        users,
-        pagination: {
-          page: parseInt(page),
-          limit: parseInt(limit),
-          total,
-          pages: Math.ceil(total / parseInt(limit))
-        }
-      }
+        totalUsers,
+        activeUsers,
+        inactiveUsers: totalUsers - activeUsers,
+        byRole: {
+          ...(isSuper ? { super_admin: superAdminCount } : {}),
+          admin: adminCount,
+          manager: managerCount,
+          salesman: salesmanCount,
+          seller: sellerCount,
+          customer: customerCount,
+          field_agent: fieldAgentCount,
+        },
+      },
     });
   } catch (error) {
     res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
       success: false,
-      message: error.message
+      message: error.message,
+    });
+  }
+});
+
+// @route   GET /api/users
+// @desc    Get users (strictly company-scoped for Admin; filterable by tenant_id for Super Admin)
+// @access  Private/Admin
+router.get('/', isAdmin, async (req, res) => {
+  try {
+    const { role, search, page = 1, limit = 50 } = req.query;
+    const isSuper = isSuperAdminUser(req.user);
+    const scopedTenant = resolveRequestTenantId(req, { allowAllForSuperAdmin: true });
+
+    const query = {};
+
+    if (!isSuper) {
+      query.tenant_id = req.user.tenant_id || DEFAULT_TENANT_ID;
+      // Regular company Admin can NEVER view super_admin accounts
+      query.role = { $ne: USER_ROLES.SUPER_ADMIN };
+    } else if (scopedTenant) {
+      query.tenant_id = scopedTenant;
+    }
+
+    if (role) {
+      if (!isSuper && role === USER_ROLES.SUPER_ADMIN) {
+        return res.json({
+          success: true,
+          data: {
+            users: [],
+            pagination: { page: 1, limit: parseInt(limit), total: 0, pages: 0 },
+          },
+        });
+      }
+      query.role = role;
+    }
+
+    if (search) {
+      query.$or = [
+        { name: { $regex: search, $options: 'i' } },
+        { email: { $regex: search, $options: 'i' } },
+      ];
+    }
+
+    const [users, total, companies] = await Promise.all([
+      User.find(query)
+        .select('-password')
+        .sort({ createdAt: -1 })
+        .limit(parseInt(limit))
+        .skip((parseInt(page) - 1) * parseInt(limit))
+        .populate('createdBy', 'name email')
+        .lean(),
+      User.countDocuments(query),
+      Company.find({}).select('tenant_id name code').lean(),
+    ]);
+
+    const companyMap = new Map(companies.map((c) => [c.tenant_id, c]));
+    const enrichedUsers = users.map((u) => {
+      const comp = companyMap.get(u.tenant_id);
+      return {
+        ...u,
+        companyName:
+          u.role === USER_ROLES.SUPER_ADMIN
+            ? 'Platform Super Admin'
+            : comp?.name || u.tenant_id || 'Unassigned',
+        companyCode: comp?.code || '',
+      };
+    });
+
+    res.json({
+      success: true,
+      data: {
+        users: enrichedUsers,
+        pagination: {
+          page: parseInt(page),
+          limit: parseInt(limit),
+          total,
+          pages: Math.ceil(total / parseInt(limit)),
+        },
+      },
+    });
+  } catch (error) {
+    res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
+      success: false,
+      message: error.message,
     });
   }
 });
 
 // @route   POST /api/users
-// @desc    Create new user
+// @desc    Create new user (Admin creates within own company & cannot create super_admin; Super Admin creates across any company)
 // @access  Private/Admin
-router.post('/', isAdmin, [
-  body('email').isEmail().withMessage('Please provide a valid email'),
-  body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters'),
-  body('name').notEmpty().withMessage('Name is required'),
-  body('role').isIn(Object.values(USER_ROLES)).withMessage('Invalid role')
-], validate, async (req, res) => {
-  try {
-    const { email, password, name, role, shopDetails } = req.body;
+router.post(
+  '/',
+  isAdmin,
+  [
+    body('email').isEmail().withMessage('Please provide a valid email'),
+    body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters'),
+    body('name').notEmpty().withMessage('Name is required'),
+    body('role').isIn(Object.values(USER_ROLES)).withMessage('Invalid role'),
+  ],
+  validate,
+  async (req, res) => {
+    try {
+      const {
+        email,
+        password,
+        name,
+        role,
+        shopDetails,
+        assignedAreas,
+        territoryLocation,
+        tenant_id: requestedTenant,
+      } = req.body;
+      const isSuper = isSuperAdminUser(req.user);
 
-    // Check if user exists
-    const existingUser = await User.findOne({ email });
-    if (existingUser) {
-      return res.status(HTTP_STATUS.CONFLICT).json({
+      // Guard: regular company Admin can NEVER create a super_admin
+      if (!isSuper && role === USER_ROLES.SUPER_ADMIN) {
+        return res.status(HTTP_STATUS.FORBIDDEN).json({
+          success: false,
+          message: 'Only a Super Admin can create Super Admin accounts.',
+        });
+      }
+
+      const normalizedEmail = String(email).toLowerCase().trim();
+      const existingUser = await User.findOne({ email: normalizedEmail });
+      if (existingUser) {
+        return res.status(HTTP_STATUS.CONFLICT).json({
+          success: false,
+          message: 'User with this email already exists',
+        });
+      }
+
+      let assignedTenant;
+      if (isSuper) {
+        if (role === USER_ROLES.SUPER_ADMIN) {
+          assignedTenant = 'platform_superadmin';
+        } else {
+          assignedTenant =
+            (typeof requestedTenant === 'string' && requestedTenant.trim()) ||
+            (typeof req.headers['x-tenant-id'] === 'string' && req.headers['x-tenant-id'] !== 'all'
+              ? req.headers['x-tenant-id'].trim()
+              : '') ||
+            DEFAULT_TENANT_ID;
+
+          const companyExists = await Company.findOne({ tenant_id: assignedTenant }).lean();
+          if (!companyExists) {
+            return res.status(HTTP_STATUS.BAD_REQUEST).json({
+              success: false,
+              message: `Company workspace "${assignedTenant}" not found. Create or select a valid company first.`,
+            });
+          }
+        }
+      } else {
+        // Admin is strictly locked to their own company tenant_id
+        assignedTenant = req.user.tenant_id || DEFAULT_TENANT_ID;
+      }
+
+      const parsedTerritory = parseTerritoryLocation(territoryLocation);
+      const user = await User.create({
+        name: String(name).trim(),
+        email: normalizedEmail,
+        password,
+        role,
+        tenant_id: assignedTenant,
+        shopDetails,
+        ...(assignedAreas !== undefined ? { assignedAreas: parseAssignedAreas(assignedAreas) } : {}),
+        ...(parsedTerritory ? { territoryLocation: parsedTerritory } : {}),
+        createdBy: req.user._id,
+      });
+
+      const comp = await Company.findOne({ tenant_id: assignedTenant }).select('name code').lean();
+      const publicUser = user.toPublicJSON();
+      publicUser.companyName =
+        role === USER_ROLES.SUPER_ADMIN ? 'Platform Super Admin' : comp?.name || assignedTenant;
+
+      res.status(HTTP_STATUS.CREATED).json({
+        success: true,
+        message: 'User created successfully',
+        data: { user: publicUser },
+      });
+    } catch (error) {
+      res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
         success: false,
-        message: 'User with this email already exists'
+        message: error.message,
       });
     }
-
-    const user = await User.create({
-      name,
-      email,
-      password,
-      role,
-      shopDetails,
-      createdBy: req.user._id
-    });
-
-    res.status(HTTP_STATUS.CREATED).json({
-      success: true,
-      message: 'User created successfully',
-      data: { user: user.toPublicJSON() }
-    });
-  } catch (error) {
-    res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
-      success: false,
-      message: error.message
-    });
   }
-});
+);
 
 // @route   GET /api/users/:id
 // @desc    Get user by ID
@@ -115,18 +311,30 @@ router.get('/:id', isAdmin, async (req, res) => {
     if (!user) {
       return res.status(HTTP_STATUS.NOT_FOUND).json({
         success: false,
-        message: 'User not found'
+        message: 'User not found',
       });
+    }
+
+    if (!isSuperAdminUser(req.user)) {
+      if (
+        user.role === USER_ROLES.SUPER_ADMIN ||
+        user.tenant_id !== (req.user.tenant_id || DEFAULT_TENANT_ID)
+      ) {
+        return res.status(HTTP_STATUS.FORBIDDEN).json({
+          success: false,
+          message: 'Not authorized to access users outside your company',
+        });
+      }
     }
 
     res.json({
       success: true,
-      data: { user }
+      data: { user },
     });
   } catch (error) {
     res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
       success: false,
-      message: error.message
+      message: error.message,
     });
   }
 });
@@ -136,45 +344,89 @@ router.get('/:id', isAdmin, async (req, res) => {
 // @access  Private/Admin
 router.put('/:id', isAdmin, async (req, res) => {
   try {
-    const { name, email, role, shopDetails, isActive, password } = req.body;
+    const {
+      name,
+      email,
+      role,
+      shopDetails,
+      assignedAreas,
+      territoryLocation,
+      isActive,
+      password,
+      tenant_id,
+    } = req.body;
+    const isSuper = isSuperAdminUser(req.user);
 
     const user = await User.findById(req.params.id);
 
     if (!user) {
       return res.status(HTTP_STATUS.NOT_FOUND).json({
         success: false,
-        message: 'User not found'
+        message: 'User not found',
       });
+    }
+
+    if (!isSuper) {
+      if (
+        user.role === USER_ROLES.SUPER_ADMIN ||
+        user.tenant_id !== (req.user.tenant_id || DEFAULT_TENANT_ID)
+      ) {
+        return res.status(HTTP_STATUS.FORBIDDEN).json({
+          success: false,
+          message: 'Not authorized to modify this user',
+        });
+      }
+      if (role === USER_ROLES.SUPER_ADMIN) {
+        return res.status(HTTP_STATUS.FORBIDDEN).json({
+          success: false,
+          message: 'Only a Super Admin can assign the Super Admin role',
+        });
+      }
     }
 
     if (password !== undefined && password !== '') {
       if (String(password).length < 6) {
         return res.status(HTTP_STATUS.BAD_REQUEST).json({
           success: false,
-          message: 'Password must be at least 6 characters'
+          message: 'Password must be at least 6 characters',
         });
       }
       user.password = String(password);
     }
 
-    // Update fields
     if (name) user.name = name;
-    if (email) user.email = email;
+    if (email) user.email = String(email).toLowerCase().trim();
     if (role) user.role = role;
     if (shopDetails) user.shopDetails = shopDetails;
+    if (assignedAreas !== undefined) user.assignedAreas = parseAssignedAreas(assignedAreas);
+    if (territoryLocation !== undefined) {
+      const parsedTerritory = parseTerritoryLocation(territoryLocation);
+      if (parsedTerritory) user.territoryLocation = parsedTerritory;
+    }
     if (typeof isActive !== 'undefined') user.isActive = isActive;
+
+    if (isSuper && tenant_id && user.role !== USER_ROLES.SUPER_ADMIN) {
+      const companyExists = await Company.findOne({ tenant_id }).lean();
+      if (!companyExists) {
+        return res.status(HTTP_STATUS.BAD_REQUEST).json({
+          success: false,
+          message: `Company workspace "${tenant_id}" not found.`,
+        });
+      }
+      user.tenant_id = tenant_id;
+    }
 
     await user.save();
 
     res.json({
       success: true,
       message: 'User updated successfully',
-      data: { user: user.toPublicJSON() }
+      data: { user: user.toPublicJSON() },
     });
   } catch (error) {
     res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
       success: false,
-      message: error.message
+      message: error.message,
     });
   }
 });
@@ -184,22 +436,47 @@ router.put('/:id', isAdmin, async (req, res) => {
 // @access  Private/Admin
 router.delete('/:id', isAdmin, async (req, res) => {
   try {
+    const isSuper = isSuperAdminUser(req.user);
     const user = await User.findById(req.params.id);
 
     if (!user) {
       return res.status(HTTP_STATUS.NOT_FOUND).json({
         success: false,
-        message: 'User not found'
+        message: 'User not found',
       });
     }
 
-    // Prevent deleting the last admin
-    if (user.role === USER_ROLES.ADMIN) {
-      const adminCount = await User.countDocuments({ role: USER_ROLES.ADMIN });
-      if (adminCount <= 1) {
+    if (!isSuper) {
+      if (
+        user.role === USER_ROLES.SUPER_ADMIN ||
+        user.tenant_id !== (req.user.tenant_id || DEFAULT_TENANT_ID)
+      ) {
+        return res.status(HTTP_STATUS.FORBIDDEN).json({
+          success: false,
+          message: 'Not authorized to delete this user',
+        });
+      }
+    }
+
+    if (user.role === USER_ROLES.SUPER_ADMIN) {
+      const superCount = await User.countDocuments({ role: USER_ROLES.SUPER_ADMIN });
+      if (superCount <= 1) {
         return res.status(HTTP_STATUS.BAD_REQUEST).json({
           success: false,
-          message: 'Cannot delete the last admin user'
+          message: 'Cannot delete the last Super Admin user',
+        });
+      }
+    }
+
+    if (user.role === USER_ROLES.ADMIN) {
+      const adminCount = await User.countDocuments({
+        role: USER_ROLES.ADMIN,
+        tenant_id: user.tenant_id,
+      });
+      if (adminCount <= 1 && !isSuper) {
+        return res.status(HTTP_STATUS.BAD_REQUEST).json({
+          success: false,
+          message: 'Cannot delete the last admin user for this company',
         });
       }
     }
@@ -208,44 +485,12 @@ router.delete('/:id', isAdmin, async (req, res) => {
 
     res.json({
       success: true,
-      message: 'User deleted successfully'
+      message: 'User deleted successfully',
     });
   } catch (error) {
     res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
       success: false,
-      message: error.message
-    });
-  }
-});
-
-// @route   GET /api/users/stats/summary
-// @desc    Get user statistics
-// @access  Private/Admin
-router.get('/stats/summary', isAdmin, async (req, res) => {
-  try {
-    const totalUsers = await User.countDocuments();
-    const activeUsers = await User.countDocuments({ isActive: true });
-    const adminCount = await User.countDocuments({ role: USER_ROLES.ADMIN });
-    const managerCount = await User.countDocuments({ role: USER_ROLES.MANAGER });
-    const customerCount = await User.countDocuments({ role: USER_ROLES.CUSTOMER });
-
-    res.json({
-      success: true,
-      data: {
-        totalUsers,
-        activeUsers,
-        inactiveUsers: totalUsers - activeUsers,
-        byRole: {
-          admin: adminCount,
-          manager: managerCount,
-          customer: customerCount
-        }
-      }
-    });
-  } catch (error) {
-    res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
-      success: false,
-      message: error.message
+      message: error.message,
     });
   }
 });

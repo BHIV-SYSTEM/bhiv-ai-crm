@@ -145,6 +145,7 @@ export const AuthProvider = ({ children }) => {
     setLoading(true);
     try {
       await authService.signOut();
+      localStorage.removeItem('setu_active_tenant');
       setUser(null);
       setSession(null);
       setProfile(null);
@@ -193,7 +194,8 @@ export const AuthProvider = ({ children }) => {
     resetPassword,
     updatePassword,
     isAuthenticated: !!user,
-    isAdmin: user?.role === 'admin',
+    isSuperAdmin: user?.role === 'super_admin',
+    isAdmin: user?.role === 'admin' || user?.role === 'super_admin',
     isManager: user?.role === 'manager',
     isSeller: user?.role === 'seller',
     isCustomer: user?.role === 'customer'

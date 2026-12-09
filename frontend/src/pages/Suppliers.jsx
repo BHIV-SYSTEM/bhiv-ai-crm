@@ -1,391 +1,516 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { 
+import toast from 'react-hot-toast';
+import {
   Building2,
-  ChevronRight,
-  ClipboardList,
-  Clock,
-  Edit,
-  LayoutDashboard,
+  Plus,
   Mail,
   Phone,
-  Plus,
-  Settings,
+  MapPin,
+  Clock,
+  Star,
+  Edit3,
   Trash2,
+  BarChart3,
+  ListChecks,
+  CheckCircle2,
+  XCircle,
+  Search,
+  RefreshCw,
+  ArrowRightCircle,
+  ChevronDown,
+  TrendingUp,
 } from 'lucide-react';
-import Card, { CardContent } from '@/components/common/ui/Card';
+import apiClient from '@/services/api/baseAPI';
+import Card, { CardHeader, CardTitle, CardDescription, CardContent } from '@/components/common/ui/Card';
 import Button from '@/components/common/ui/Button';
-import Input from '@/components/common/forms/Input';
-import Alert from '@/components/common/ui/Alert';
 import Badge from '@/components/common/ui/Badge';
+import Modal from '@/components/common/ui/Modal';
+import Input from '@/components/common/forms/Input';
 import MetricCard from '@/components/common/charts/MetricCard';
 import LineChart from '@/components/common/charts/LineChart';
-import BarChart from '@/components/common/charts/BarChart';
 import PieChart from '@/components/common/charts/PieChart';
-import { API_BASE_URL } from '@/utils/constants';
+import BarChart from '@/components/common/charts/BarChart';
+import { cn } from '@/utils/helpers';
+
+const INITIAL_FORM_DATA = {
+  name: '',
+  contact_email: '',
+  contact_phone: '',
+  address: '',
+  lead_time_days: 7,
+  rating: 4.5,
+  isActive: true,
+};
+
+const EmptyChartCard = ({ title, message, icon: Icon = BarChart3 }) => (
+  <Card>
+    <CardHeader className="pb-3 border-b border-border/60">
+      <CardTitle className="text-sm font-bold tracking-tight">{title}</CardTitle>
+    </CardHeader>
+    <CardContent>
+      <div className="h-[300px] flex flex-col items-center justify-center text-center px-6">
+        <div className="w-12 h-12 rounded-2xl bg-muted/60 border border-border/60 flex items-center justify-center mb-3 text-muted-foreground">
+          <Icon className="h-5 w-5" />
+        </div>
+        <p className="text-sm font-medium text-foreground">No supplier analytics yet</p>
+        <p className="text-xs text-muted-foreground mt-1 max-w-xs">{message}</p>
+      </div>
+    </CardContent>
+  </Card>
+);
+
+const SupplierFormFields = ({ data, setData, activeLabel }) => (
+  <>
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <Input
+        label="Supplier Name *"
+        value={data.name}
+        onChange={(e) => setData({ ...data, name: e.target.value })}
+        placeholder="e.g., Apex Logistics Partners"
+        required
+      />
+      <Input
+        label="Contact Email"
+        type="email"
+        value={data.contact_email}
+        onChange={(e) => setData({ ...data, contact_email: e.target.value })}
+        placeholder="orders@supplier.com"
+      />
+      <Input
+        label="Contact Phone"
+        value={data.contact_phone}
+        onChange={(e) => setData({ ...data, contact_phone: e.target.value })}
+        placeholder="+91 98765 43210"
+      />
+      <Input
+        label="Business Address"
+        value={data.address}
+        onChange={(e) => setData({ ...data, address: e.target.value })}
+        placeholder="Warehouse 12, Industrial Estate, Mumbai"
+      />
+
+      <div className="w-full">
+        <label className="block text-sm font-medium mb-2 text-foreground">
+          Lead Time (days)
+        </label>
+        <div className="flex items-center gap-2">
+          <input
+            type="number"
+            min={1}
+            max={365}
+            value={data.lead_time_days}
+            onChange={(e) =>
+              setData({
+                ...data,
+                lead_time_days: Math.max(1, Math.min(365, Number(e.target.value) || 1)),
+              })
+            }
+            className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            onClick={() =>
+              setData((f) => ({
+                ...f,
+                lead_time_days: Math.max(1, Number(f.lead_time_days) - 1),
+              }))
+            }
+            aria-label="Decrease lead time"
+          >
+            -
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            onClick={() =>
+              setData((f) => ({
+                ...f,
+                lead_time_days: Math.min(365, Number(f.lead_time_days) + 1),
+              }))
+            }
+            aria-label="Increase lead time"
+          >
+            +
+          </Button>
+        </div>
+      </div>
+
+      <div className="w-full">
+        <label className="block text-sm font-medium mb-2 text-foreground">
+          Rating (0 - 5)
+        </label>
+        <input
+          type="number"
+          min={0}
+          max={5}
+          step={0.1}
+          value={data.rating}
+          onChange={(e) =>
+            setData({
+              ...data,
+              rating: Math.max(0, Math.min(5, Number(e.target.value) || 0)),
+            })
+          }
+          className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+      </div>
+    </div>
+
+    <label className="inline-flex items-center gap-2.5 cursor-pointer select-none pt-1">
+      <input
+        type="checkbox"
+        checked={data.isActive}
+        onChange={(e) => setData({ ...data, isActive: e.target.checked })}
+        className="w-4 h-4 rounded border-input accent-primary"
+      />
+      <span className="text-sm font-medium text-foreground">{activeLabel}</span>
+    </label>
+  </>
+);
 
 export const Suppliers = () => {
   const [suppliers, setSuppliers] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [success, setSuccess] = useState(null);
-  
-  // UI state (matches screenshot tabs)
-  const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'current' | 'add' | 'edit'
-  const [expandedSupplierId, setExpandedSupplierId] = useState(null);
-  const [editingSupplierId, setEditingSupplierId] = useState(null);
-  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
-  const [supplierToDelete, setSupplierToDelete] = useState(null);
-  
-  // Add supplier form state
-  const [formData, setFormData] = useState({
+  const [refreshing, setRefreshing] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [activeTab, setActiveTab] = useState('overview');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [formData, setFormData] = useState(INITIAL_FORM_DATA);
+
+  const [editingSupplier, setEditingSupplier] = useState(null);
+  const [editFormData, setEditFormData] = useState({
     name: '',
     contact_email: '',
     contact_phone: '',
     address: '',
     lead_time_days: 7,
-    rating: 0,
-    isActive: true
+    rating: 4.5,
+    isActive: true,
   });
 
-  useEffect(() => {
-    loadSuppliers();
-  }, []);
+  const [supplierToDelete, setSupplierToDelete] = useState(null);
+  const [deleting, setDeleting] = useState(false);
 
-  const loadSuppliers = async () => {
+  const normalizeSupplier = (s) => ({
+    ...s,
+    id: s.id || s._id,
+    contact_email: s.contact_email ?? s.email ?? '',
+    contact_phone: s.contact_phone ?? s.phone ?? '',
+    leadTimeDays: Number(s.leadTimeDays ?? s.lead_time_days) || 7,
+    rating: s.rating !== undefined && s.rating !== null ? Number(s.rating) : 4.5,
+    isActive: s.isActive !== undefined ? Boolean(s.isActive) : true,
+  });
+
+  const fetchSuppliers = async (isManualRefresh = false) => {
     try {
-      setLoading(true);
-      setError(null);
-      const token = localStorage.getItem('token');
-      const response = await fetch(`${API_BASE_URL}/api/suppliers`, {
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        }
-      });
-      if (!response.ok) throw new Error('Failed to load suppliers');
-      const data = await response.json();
-      setSuppliers(data.data?.suppliers || []);
+      if (isManualRefresh) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
+
+      const response = await apiClient.get('/api/suppliers');
+      const rawList = response.data?.data?.suppliers || response.data?.suppliers || [];
+      setSuppliers(rawList.map(normalizeSupplier));
+
+      if (isManualRefresh) {
+        toast.success('Supplier directory refreshed');
+      }
     } catch (err) {
-      setError(err.message);
-      console.error('Error loading suppliers:', err);
+      const msg = err.response?.data?.error || err.message || 'Failed to load suppliers';
+      toast.error(msg);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
-  const handleAddSupplier = async (e) => {
-    e.preventDefault();
-    try {
-      setError(null);
-      const token = localStorage.getItem('token');
-      const response = await fetch(`${API_BASE_URL}/api/suppliers`, {
-        method: 'POST',
-        headers: { 
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json' 
-        },
-        body: JSON.stringify({
-          name: formData.name,
-          email: formData.contact_email,
-          phone: formData.contact_phone,
-          address: formData.address,
-          leadTimeDays: formData.lead_time_days,
-          rating: formData.rating
-        })
-      });
-      
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.message || 'Failed to create supplier');
-      }
-      
-      setSuccess('Supplier created successfully!');
-      resetForm();
-      loadSuppliers();
-      setActiveTab('current');
-      setTimeout(() => setSuccess(null), 3000);
-    } catch (err) {
-      setError(err.message);
-    }
-  };
-
-  const handleEditSupplier = async (e) => {
-    e.preventDefault();
-    try {
-      setError(null);
-      const token = localStorage.getItem('token');
-      const response = await fetch(`${API_BASE_URL}/api/suppliers/${editingSupplierId}`, {
-        method: 'PUT',
-        headers: { 
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json' 
-        },
-        body: JSON.stringify({
-          name: formData.name,
-          email: formData.contact_email,
-          phone: formData.contact_phone,
-          address: formData.address,
-          leadTimeDays: formData.lead_time_days,
-          rating: formData.rating,
-          isActive: formData.isActive
-        })
-      });
-      
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.message || 'Failed to update supplier');
-      }
-      
-      setSuccess('Supplier updated successfully!');
-      resetForm();
-      setEditingSupplierId(null);
-      loadSuppliers();
-      setActiveTab('current');
-      setTimeout(() => setSuccess(null), 3000);
-    } catch (err) {
-      setError(err.message);
-    }
-  };
-
-  const handleDeleteSupplier = async () => {
-    try {
-      setError(null);
-      const token = localStorage.getItem('token');
-      const response = await fetch(`${API_BASE_URL}/api/suppliers/${supplierToDelete.id}`, {
-        method: 'DELETE',
-        headers: { 
-          'Authorization': `Bearer ${token}` 
-        }
-      });
-      
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.message || 'Failed to delete supplier');
-      }
-      
-      setSuccess('Supplier deleted successfully!');
-      setShowDeleteDialog(false);
-      setSupplierToDelete(null);
-      loadSuppliers();
-      setTimeout(() => setSuccess(null), 3000);
-    } catch (err) {
-      setError(err.message);
-      setShowDeleteDialog(false);
-      setSupplierToDelete(null);
-    }
-  };
-
-  const startEdit = (supplier) => {
-    // Check if this is a legacy supplier (from products)
-    if (supplier.source === 'product') {
-      setError('This supplier comes from product data and cannot be edited directly. Please create a new supplier with this information.');
-      setTimeout(() => setError(null), 5000);
-      return;
-    }
-    
-    setFormData({
-      name: supplier.name,
-      contact_email: supplier.email || '',
-      contact_phone: supplier.phone || '',
-      address: supplier.address || '',
-      lead_time_days: supplier.leadTimeDays || 7,
-      rating: supplier.rating || 0,
-      isActive: supplier.isActive
-    });
-    setEditingSupplierId(supplier.id);
-    setActiveTab('edit');
-  };
-
-  const startDelete = (supplier) => {
-    // Check if this is a legacy supplier (from products)
-    if (supplier.source === 'product') {
-      setError('This supplier comes from product data and cannot be deleted directly. To remove it, update the products that reference it.');
-      setTimeout(() => setError(null), 5000);
-      return;
-    }
-    
-    setSupplierToDelete(supplier);
-    setShowDeleteDialog(true);
-  };
-
-  const convertLegacySupplier = async (legacySupplier) => {
-    try {
-      setError(null);
-      const token = localStorage.getItem('token');
-      const response = await fetch(`${API_BASE_URL}/api/suppliers`, {
-        method: 'POST',
-        headers: { 
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json' 
-        },
-        body: JSON.stringify({
-          name: legacySupplier.name,
-          email: legacySupplier.email || '',
-          phone: legacySupplier.phone || '',
-          address: legacySupplier.address || '',
-          leadTimeDays: 7,
-          rating: 0
-        })
-      });
-      
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.message || 'Failed to convert supplier');
-      }
-      
-      setSuccess('Legacy supplier converted successfully! You can now manage it.');
-      loadSuppliers();
-      setTimeout(() => setSuccess(null), 3000);
-    } catch (err) {
-      setError(err.message);
-    }
-  };
-
-  const resetForm = () => {
-    setFormData({
-      name: '',
-      contact_email: '',
-      contact_phone: '',
-      address: '',
-      lead_time_days: 7,
-      rating: 0,
-      isActive: true
-    });
-    setEditingSupplierId(null);
-  };
-
-  const toggleExpanded = (supplierId) => {
-    setExpandedSupplierId((prev) => (prev === supplierId ? null : supplierId));
-  };
-
-  const leadTimeControls = useMemo(() => {
-    const dec = () => setFormData((p) => ({ ...p, lead_time_days: Math.max(1, (Number(p.lead_time_days) || 1) - 1) }));
-    const inc = () => setFormData((p) => ({ ...p, lead_time_days: Math.min(365, (Number(p.lead_time_days) || 1) + 1) }));
-    return { dec, inc };
+  useEffect(() => {
+    fetchSuppliers(false);
   }, []);
 
-  // Overview computed metrics + charts (based on loaded suppliers)
+  const handleOpenEdit = (supplier) => {
+    setEditingSupplier(supplier);
+    setEditFormData({
+      name: supplier.name || '',
+      contact_email: supplier.contact_email || '',
+      contact_phone: supplier.contact_phone || '',
+      address: supplier.address || '',
+      lead_time_days: Number(supplier.leadTimeDays ?? 7),
+      rating: Number(supplier.rating ?? 4.5),
+      isActive: supplier.isActive !== undefined ? Boolean(supplier.isActive) : true,
+    });
+  };
+
+  const handleCreateSupplier = async (e) => {
+    e.preventDefault();
+    if (!formData.name.trim()) {
+      toast.error('Supplier name is required');
+      return;
+    }
+
+    try {
+      setSubmitting(true);
+      await apiClient.post('/api/suppliers', {
+        name: formData.name.trim(),
+        email: formData.contact_email.trim(),
+        phone: formData.contact_phone.trim(),
+        address: formData.address.trim(),
+        leadTimeDays: Number(formData.lead_time_days) || 7,
+        rating: Number(formData.rating) || 4.5,
+        isActive: formData.isActive,
+      });
+
+      toast.success(`Supplier "${formData.name.trim()}" created`);
+      setFormData(INITIAL_FORM_DATA);
+      setShowAddModal(false);
+      await fetchSuppliers(false);
+      setActiveTab('list');
+    } catch (err) {
+      toast.error(err.response?.data?.error || err.message || 'Failed to create supplier');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleUpdateSupplier = async (e) => {
+    e.preventDefault();
+    if (!editingSupplier) return;
+
+    if (!editFormData.name.trim()) {
+      toast.error('Supplier name is required');
+      return;
+    }
+
+    try {
+      setSubmitting(true);
+      await apiClient.put(`/api/suppliers/${editingSupplier.id}`, {
+        name: editFormData.name.trim(),
+        email: editFormData.contact_email.trim(),
+        phone: editFormData.contact_phone.trim(),
+        address: editFormData.address.trim(),
+        leadTimeDays: Number(editFormData.lead_time_days) || 7,
+        rating: Number(editFormData.rating) || 4.5,
+        isActive: editFormData.isActive,
+      });
+
+      toast.success(`Supplier "${editFormData.name.trim()}" updated`);
+      setEditingSupplier(null);
+      await fetchSuppliers(false);
+    } catch (err) {
+      toast.error(err.response?.data?.error || err.message || 'Failed to update supplier');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleConvertLegacySupplier = async (supplier) => {
+    try {
+      await apiClient.post('/api/suppliers', {
+        name: supplier.name,
+        email: supplier.contact_email || `${supplier.name.toLowerCase().replace(/[^a-z0-9]/g, '')}@supplier.com`,
+        phone: supplier.contact_phone || '',
+        address: supplier.address || '',
+        leadTimeDays: supplier.leadTimeDays || 7,
+        rating: supplier.rating || 4.5,
+        isActive: true,
+      });
+      toast.success(`Supplier "${supplier.name}" converted to managed supplier`);
+      await fetchSuppliers(false);
+    } catch (err) {
+      toast.error(err.response?.data?.error || err.message || 'Failed to convert legacy supplier');
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!supplierToDelete) return;
+    try {
+      setDeleting(true);
+      await apiClient.delete(`/api/suppliers/${supplierToDelete.id}`);
+      toast.success(`Supplier "${supplierToDelete.name}" deleted`);
+      setSupplierToDelete(null);
+      await fetchSuppliers(false);
+    } catch (err) {
+      toast.error(err.response?.data?.error || err.message || 'Failed to delete supplier');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const overview = useMemo(() => {
     const total = suppliers.length;
-    const active = suppliers.filter((s) => s.isActive !== false).length;
-    const inactive = total - active;
-    const withEmail = suppliers.filter((s) => !!(s.email || s.contact_email)).length;
-    const withPhone = suppliers.filter((s) => !!(s.phone || s.contact_phone)).length;
+    const active = suppliers.filter((s) => s.isActive).length;
+    const inactive = Math.max(0, total - active);
+    const withEmail = suppliers.filter((s) => Boolean(s.contact_email)).length;
+
     const avgLeadTime =
       total > 0
-        ? Number(
-            (
-              suppliers.reduce((sum, s) => sum + (Number(s.leadTimeDays || s.lead_time_days || s.lead_time) || 3), 0) /
-              total
-            ).toFixed(1)
-          )
-        : 3.5;
+        ? (
+            suppliers.reduce((sum, s) => sum + (Number(s.leadTimeDays) || 7), 0) / total
+          ).toFixed(1)
+        : '0';
 
-    const statusData = [
-      { name: 'Active', value: active },
-      { name: 'Inactive', value: inactive },
-    ];
+    const avgRating =
+      total > 0
+        ? (
+            suppliers.reduce((sum, s) => sum + (Number(s.rating) || 4.5), 0) / total
+          ).toFixed(1)
+        : '—';
 
-    const leadTimeData = suppliers
-      .slice()
-      .sort((a, b) => (Number(b.leadTimeDays || b.lead_time_days) || 3) - (Number(a.leadTimeDays || a.lead_time_days) || 3))
+    const statusData =
+      total > 0
+        ? [
+            { name: 'Active', value: active },
+            { name: 'Inactive', value: inactive },
+          ].filter((item) => item.value > 0)
+        : [];
+
+    // Group actual supplier records by creation month rather than synthesizing mock curve data
+    const monthCounts = new Map();
+    suppliers.forEach((s) => {
+      const dt = s.createdAt ? new Date(s.createdAt) : new Date();
+      const key = Number.isNaN(dt.getTime())
+        ? 'Current'
+        : dt.toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
+      monthCounts.set(key, (monthCounts.get(key) || 0) + 1);
+    });
+
+    let cumulative = 0;
+    const trendData = Array.from(monthCounts.entries()).map(([month, added]) => {
+      cumulative += added;
+      return { month, added, total: cumulative };
+    });
+
+    const leadTimeBars = suppliers
       .slice(0, 8)
       .map((s) => ({
-        name: (s.name || s.id || 'Supplier').slice(0, 12),
-        days: Number(s.leadTimeDays || s.lead_time_days) || 3,
+        name: s.name.length > 16 ? `${s.name.slice(0, 14)}...` : s.name,
+        days: Number(s.leadTimeDays) || 7,
       }));
-
-    // Simple mock trend (until backend provides time-series). Scales with total suppliers.
-    const base = Math.max(0, total - 6);
-    const trendData = [
-      { name: 'Aug', suppliers: base + 1 },
-      { name: 'Sep', suppliers: base + 2 },
-      { name: 'Oct', suppliers: base + 3 },
-      { name: 'Nov', suppliers: base + 4 },
-      { name: 'Dec', suppliers: base + 5 },
-      { name: 'Jan', suppliers: total },
-    ];
 
     return {
       total,
       active,
       inactive,
       withEmail,
-      withPhone,
       avgLeadTime,
+      avgRating,
       statusData,
-      leadTimeData,
       trendData,
+      leadTimeBars,
     };
   }, [suppliers]);
 
+  const filteredSuppliers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return suppliers.filter((s) => {
+      if (statusFilter === 'active' && !s.isActive) return false;
+      if (statusFilter === 'inactive' && s.isActive) return false;
+      if (!q) return true;
+      return (
+        s.name?.toLowerCase().includes(q) ||
+        s.contact_email?.toLowerCase().includes(q) ||
+        s.contact_phone?.toLowerCase().includes(q) ||
+        s.address?.toLowerCase().includes(q)
+      );
+    });
+  }, [suppliers, searchQuery, statusFilter]);
+
+  const tabs = [
+    { id: 'overview', label: 'Overview', icon: BarChart3 },
+    { id: 'list', label: `Supplier Directory (${suppliers.length})`, icon: ListChecks },
+  ];
+
+  const openAddModal = () => {
+    setFormData(INITIAL_FORM_DATA);
+    setShowAddModal(true);
+  };
+
   return (
     <div className="space-y-6 animate-fade-in">
-      {/* Tabs (matches screenshot) */}
-      <div className="flex items-center gap-6 border-b border-border pb-2">
-        <button
-          onClick={() => setActiveTab('overview')}
-          className={`flex items-center gap-2 px-4 py-2 font-medium transition-colors ${
-            activeTab === 'overview'
-              ? 'text-primary border-b-2 border-primary'
-              : 'text-muted-foreground hover:text-foreground'
-          }`}
-        >
-          <LayoutDashboard className="h-4 w-4" />
-          Overview
-        </button>
-        <button
-          onClick={() => setActiveTab('current')}
-          className={`flex items-center gap-2 px-4 py-2 font-medium transition-colors ${
-            activeTab === 'current'
-              ? 'text-primary border-b-2 border-primary'
-              : 'text-muted-foreground hover:text-foreground'
-          }`}
-        >
-          <ClipboardList className="h-4 w-4" />
-          Current Suppliers
-        </button>
-        <button
-          onClick={() => setActiveTab('add')}
-          className={`flex items-center gap-2 px-4 py-2 font-medium transition-colors ${
-            activeTab === 'add'
-              ? 'text-primary border-b-2 border-primary'
-              : 'text-muted-foreground hover:text-foreground'
-          }`}
-        >
+      {/* Unified Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl sm:text-3xl font-heading font-bold tracking-tight text-foreground">
+              Supplier Management
+            </h1>
+            <Badge variant="primary" className="text-[11px] font-semibold">
+              {overview.total} {overview.total === 1 ? 'Partner' : 'Partners'}
+            </Badge>
+          </div>
+          <p className="text-sm text-muted-foreground mt-1">
+            Manage procurement partners, lead times, contact channels, and reliability metrics.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => fetchSuppliers(true)}
+            disabled={refreshing}
+            className="gap-2"
+          >
+            <RefreshCw className={cn('h-4 w-4', refreshing && 'animate-spin')} />
+            Refresh
+          </Button>
+          <Button
+            size="sm"
+            onClick={openAddModal}
+            className="gap-2"
+          >
             <Plus className="h-4 w-4" />
             Add Supplier
-        </button>
+          </Button>
+        </div>
       </div>
 
-      {/* Alerts */}
-      {error && (
-        <Alert variant="destructive" onClose={() => setError(null)}>
-          {error}
-        </Alert>
-      )}
-      {success && (
-        <Alert variant="success" onClose={() => setSuccess(null)}>
-          {success}
-        </Alert>
-      )}
+      {/* Unified Tab Bar */}
+      <div className="border-b border-border overflow-x-auto">
+        <div className="flex items-center gap-1 min-w-max">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={cn(
+                  'flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap',
+                  isActive
+                    ? 'border-primary text-primary'
+                    : 'border-transparent text-muted-foreground hover:text-foreground hover:border-border'
+                )}
+              >
+                <Icon className="h-4 w-4" />
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
 
-      {/* Overview */}
-      {activeTab === 'overview' && (
-        <div className="space-y-6">
-              <div>
-            <h1 className="text-3xl font-heading font-bold tracking-tight">Supplier Overview</h1>
-            <p className="text-muted-foreground mt-1">
-              Summary metrics and performance indicators for your supplier network
-            </p>
-            </div>
-
-          {loading ? (
-            <div className="text-muted-foreground">Loading suppliers...</div>
-          ) : (
-            <>
-              {/* Metrics */}
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+      {/* Loading Skeleton */}
+      {loading ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
+          {[1, 2, 3, 4].map((item) => (
+            <div key={item} className="h-28 rounded-xl border border-border bg-card animate-pulse" />
+          ))}
+        </div>
+      ) : (
+        <>
+          {/* OVERVIEW TAB */}
+          {activeTab === 'overview' && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
                 <MetricCard
                   title="Total Suppliers"
                   value={overview.total}
@@ -395,422 +520,358 @@ export const Suppliers = () => {
                 <MetricCard
                   title="Active Suppliers"
                   value={overview.active}
-                  icon={ClipboardList}
+                  icon={CheckCircle2}
                   variant="success"
                 />
                 <MetricCard
                   title="Avg Lead Time"
                   value={`${overview.avgLeadTime} days`}
                   icon={Clock}
-                  variant="warning"
+                  variant="secondary"
                 />
                 <MetricCard
                   title="Contacts Available"
-                  value={`${overview.withEmail}/${overview.withPhone}`}
+                  value={`${overview.withEmail}/${overview.total}`}
                   icon={Mail}
-                  variant="info"
+                  variant="accent"
                 />
               </div>
 
-              {/* Charts */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <PieChart title="Active vs Inactive" data={overview.statusData} height={320} />
-                <LineChart
-                  title="Suppliers Growth (Trend)"
-                  data={overview.trendData}
-                  lines={[{ dataKey: 'suppliers', name: 'Suppliers' }]}
-                  height={320}
-                />
+                {overview.statusData.length > 0 ? (
+                  <PieChart title="Active vs Inactive" data={overview.statusData} height={300} />
+                ) : (
+                  <EmptyChartCard
+                    title="Active vs Inactive"
+                    icon={Building2}
+                    message="Add your first supplier to visualize active and inactive vendor distribution."
+                  />
+                )}
+
+                {overview.trendData.length > 0 ? (
+                  <LineChart
+                    title="Supplier Onboarding Trend"
+                    data={overview.trendData}
+                    lines={[
+                      { dataKey: 'total', name: 'Cumulative Suppliers', color: '#3b82f6' },
+                      { dataKey: 'added', name: 'Added in Month', color: '#10b981' },
+                    ]}
+                    height={300}
+                  />
+                ) : (
+                  <EmptyChartCard
+                    title="Supplier Onboarding Trend"
+                    icon={TrendingUp}
+                    message="Onboarding history appears automatically once suppliers are registered."
+                  />
+                )}
               </div>
 
-              <div className="grid grid-cols-1 gap-6">
+              {overview.leadTimeBars.length > 0 ? (
                 <BarChart
-                  title="Top Lead Times (days)"
-                  data={overview.leadTimeData}
-                  bars={[{ dataKey: 'days', name: 'Lead Time (days)' }]}
-                  height={340}
+                  title="Lead Times by Supplier (days)"
+                  data={overview.leadTimeBars}
+                  bars={[{ dataKey: 'days', name: 'Lead Time (days)', color: 'hsl(var(--primary))' }]}
+                  height={280}
                 />
-              </div>
-            </>
-          )}
+              ) : (
+                <EmptyChartCard
+                  title="Lead Times by Supplier (days)"
+                  icon={Clock}
+                  message="Supplier fulfillment lead times will compare here after vendors are added."
+                />
+              )}
             </div>
-      )}
+          )}
 
-      {/* Current Suppliers */}
-      {activeTab === 'current' && (
-        <div className="space-y-4">
-          <h1 className="text-3xl font-heading font-bold tracking-tight">Supplier Directory</h1>
+          {/* DIRECTORY TAB */}
+          {activeTab === 'list' && (
+            <div className="space-y-5">
+              {/* Filter Bar */}
+              <Card>
+                <CardContent className="p-4">
+                  <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
+                    <div className="relative flex-1">
+                      <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Search by supplier name, email, phone, or address..."
+                        className="w-full h-10 pl-9 pr-4 rounded-lg border border-input bg-background text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                      />
+                    </div>
 
-          {loading ? (
-            <div className="text-muted-foreground">Loading suppliers...</div>
-          ) : suppliers.length === 0 ? (
-            <Card className="border border-border">
-              <CardContent className="p-6 text-muted-foreground">
-                No suppliers found. Add your first supplier.
-              </CardContent>
-            </Card>
-          ) : (
-            <div className="space-y-3">
-              {suppliers.map((s) => {
-                const isExpanded = expandedSupplierId === s.id;
-                return (
-                  <div key={s.id} className="border border-border rounded-lg bg-card shadow-xl">
-                    <button
-                      type="button"
-                      onClick={() => toggleExpanded(s.id)}
-                      className="w-full flex items-center justify-between px-4 py-4"
-                    >
-                      <div className="flex items-center gap-3">
-                        <ChevronRight className={`h-5 w-5 transition-transform ${isExpanded ? 'rotate-90' : ''}`} />
-                        <Building2 className="h-5 w-5 text-muted-foreground" />
-                        <span className="font-semibold">{s.name || s.id}</span>
-                      </div>
-                      <Badge variant={s.isActive ? 'success' : 'muted'}>
-                        {s.isActive ? 'Active' : 'Inactive'}
-                      </Badge>
-                    </button>
+                    <div className="relative w-full md:w-48">
+                      <select
+                        value={statusFilter}
+                        onChange={(e) => setStatusFilter(e.target.value)}
+                        className="w-full h-10 pl-3.5 pr-9 rounded-lg border border-input bg-background text-sm text-foreground appearance-none focus:outline-none focus:ring-2 focus:ring-ring"
+                      >
+                        <option value="all">All Statuses</option>
+                        <option value="active">Active Only</option>
+                        <option value="inactive">Inactive Only</option>
+                      </select>
+                      <ChevronDown className="h-4 w-4 text-muted-foreground absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    </div>
 
-                    {isExpanded && (
-                      <div className="px-6 pb-5 pt-0 border-t border-border">
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 text-sm">
-                          <div className="space-y-2">
-                            <div className="text-muted-foreground">Supplier ID</div>
-                            <div className="font-mono">{s.id}</div>
-                          </div>
-                          <div className="space-y-2">
-                            <div className="text-muted-foreground">Lead Time</div>
-                            <div className="flex items-center gap-2">
-                              <Clock className="h-4 w-4 text-muted-foreground" />
-                              <span>{s.lead_time_days ?? 7} days</span>
-                            </div>
-                          </div>
-                          <div className="space-y-2">
-                            <div className="text-muted-foreground">Contact Email</div>
-                            <div className="flex items-center gap-2">
-                              <Mail className="h-4 w-4 text-muted-foreground" />
-                              <span className="truncate">{s.email || '—'}</span>
-                            </div>
-                          </div>
-                          <div className="space-y-2">
-                            <div className="text-muted-foreground">Contact Phone</div>
-                            <div className="flex items-center gap-2">
-                              <Phone className="h-4 w-4 text-muted-foreground" />
-                              <span>{s.phone || '—'}</span>
-                            </div>
-                          </div>
-                        </div>
-                        
-                        {/* Action Buttons */}
-                        <div className="flex justify-end gap-3 pt-4 border-t border-border mt-4">
-                          {s.source === 'product' ? (
-                            // Legacy supplier from products - show convert button
-                            <>
-                              <div className="flex items-center gap-2 text-xs text-muted-foreground mr-auto">
-                                <span className="bg-yellow-100 text-yellow-800 px-2 py-1 rounded-full text-xs">
-                                  Legacy
-                                </span>
-                                <span>From product data</span>
+                    <span className="text-xs text-muted-foreground whitespace-nowrap self-center px-1">
+                      Showing {filteredSuppliers.length} of {suppliers.length}
+                    </span>
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* Empty Directory State */}
+              {filteredSuppliers.length === 0 ? (
+                <Card>
+                  <CardContent className="py-14 flex flex-col items-center justify-center text-center">
+                    <div className="w-14 h-14 rounded-2xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center mb-4">
+                      <Building2 className="h-7 w-7" />
+                    </div>
+                    <h3 className="text-lg font-semibold text-foreground">
+                      {suppliers.length === 0 ? 'No suppliers registered yet' : 'No matching suppliers'}
+                    </h3>
+                    <p className="text-sm text-muted-foreground mt-1 max-w-md">
+                      {suppliers.length === 0
+                        ? 'Create your first procurement partner to track lead times, ratings, and restock contacts.'
+                        : 'Try clearing your search term or switching the status filter.'}
+                    </p>
+                    <div className="mt-5 flex items-center gap-2.5">
+                      {suppliers.length === 0 ? (
+                        <Button onClick={openAddModal} className="gap-2">
+                          <Plus className="h-4 w-4" />
+                          Add First Supplier
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="outline"
+                          onClick={() => {
+                            setSearchQuery('');
+                            setStatusFilter('all');
+                          }}
+                        >
+                          Clear Filters
+                        </Button>
+                      )}
+                    </div>
+                  </CardContent>
+                </Card>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {filteredSuppliers.map((supplier) => {
+                    const isLegacy = supplier.source === 'products_legacy';
+                    return (
+                      <Card
+                        key={supplier.id}
+                        className="hover:border-primary/40 transition-all duration-200 flex flex-col justify-between"
+                      >
+                        <CardContent className="p-5 space-y-4">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-start gap-3 min-w-0">
+                              <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 text-primary flex items-center justify-center shrink-0 font-bold text-sm">
+                                {supplier.name?.slice(0, 2).toUpperCase() || 'SP'}
                               </div>
+                              <div className="min-w-0">
+                                <h3 className="text-base font-semibold text-foreground truncate">
+                                  {supplier.name}
+                                </h3>
+                                <div className="flex flex-wrap items-center gap-2 mt-1">
+                                  <Badge variant={supplier.isActive ? 'success' : 'secondary'}>
+                                    {supplier.isActive ? (
+                                      <span className="inline-flex items-center gap-1">
+                                        <CheckCircle2 className="h-3 w-3" /> Active
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1">
+                                        <XCircle className="h-3 w-3" /> Inactive
+                                      </span>
+                                    )}
+                                  </Badge>
+                                  {isLegacy && (
+                                    <Badge variant="warning">Legacy Record</Badge>
+                                  )}
+                                  <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-500">
+                                    <Star className="h-3.5 w-3.5 fill-amber-500" />
+                                    {Number(supplier.rating ?? 4.5).toFixed(1)}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {isLegacy && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => handleConvertLegacySupplier(supplier)}
+                                  title="Convert legacy record to managed supplier"
+                                  className="gap-1.5 text-xs"
+                                >
+                                  <ArrowRightCircle className="h-3.5 w-3.5" />
+                                  Convert
+                                </Button>
+                              )}
                               <Button
+                                size="sm"
                                 variant="outline"
-                                size="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  convertLegacySupplier(s);
-                                }}
-                                className="flex items-center gap-2"
+                                onClick={() => handleOpenEdit(supplier)}
+                                className="gap-1.5 text-xs"
                               >
-                                <Plus className="h-4 w-4" />
-                                Convert
+                                <Edit3 className="h-3.5 w-3.5" />
+                                Edit
                               </Button>
-                            </>
-                          ) : (
-                            // Real supplier from database - show manage/delete buttons
-                            <>
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  startEdit(s);
-                                }}
-                                className="flex items-center gap-2"
-                              >
-                                <Settings className="h-4 w-4" />
-                                Manage
-                              </Button>
-                              <Button
-                                variant="destructive"
-                                size="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  startDelete(s);
-                                }}
-                                className="flex items-center gap-2"
-                              >
-                                <Trash2 className="h-4 w-4" />
-                                Delete
-                              </Button>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                        )}
-                        </div>
-                );
-              })}
+                              {!isLegacy && (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => setSupplierToDelete(supplier)}
+                                  className="text-red-500 hover:text-red-600 hover:bg-red-500/10 px-2"
+                                  aria-label={`Delete ${supplier.name}`}
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-border/60 text-xs text-muted-foreground">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Mail className="h-3.5 w-3.5 shrink-0 text-primary/70" />
+                              <span className="truncate">
+                                {supplier.contact_email || 'No email listed'}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Phone className="h-3.5 w-3.5 shrink-0 text-primary/70" />
+                              <span className="truncate">
+                                {supplier.contact_phone || 'No phone listed'}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Clock className="h-3.5 w-3.5 shrink-0 text-primary/70" />
+                              <span>{supplier.leadTimeDays} day lead time</span>
+                            </div>
+                            <div className="flex items-center gap-2 min-w-0">
+                              <MapPin className="h-3.5 w-3.5 shrink-0 text-primary/70" />
+                              <span className="truncate">
+                                {supplier.address || 'No address listed'}
+                              </span>
+                            </div>
+                          </div>
+                        </CardContent>
+                      </Card>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
-        </div>
+        </>
       )}
 
-      {/* Edit Supplier */}
-      {activeTab === 'edit' && editingSupplierId && (
-        <div className="space-y-4">
-          <div className="flex items-center gap-3">
-            <h1 className="text-3xl font-heading font-bold tracking-tight">Edit Supplier</h1>
+      {/* Add Supplier Modal */}
+      <Modal
+        isOpen={showAddModal}
+        onClose={() => !submitting && setShowAddModal(false)}
+        title="Add New Supplier"
+        description="Register a procurement partner with contact details, fulfillment lead time, and rating."
+        size="lg"
+      >
+        <form onSubmit={handleCreateSupplier} className="space-y-4">
+          <SupplierFormFields
+            data={formData}
+            setData={setFormData}
+            activeLabel="Mark supplier as active upon creation"
+          />
+          <div className="flex items-center justify-end gap-3 pt-4 border-t border-border">
             <Button
+              type="button"
               variant="outline"
-              size="sm"
-              onClick={() => {
-                resetForm();
-                setActiveTab('current');
-              }}
+              onClick={() => setShowAddModal(false)}
+              disabled={submitting}
             >
               Cancel
             </Button>
-          </div>
-
-          <Card className="border border-border">
-            <CardContent className="p-6">
-              <form onSubmit={handleEditSupplier} className="space-y-6">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  <Input
-                    label="Company Name*"
-                    value={formData.name}
-                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                    placeholder="TechParts Supply Co."
-                    required
-                  />
-                  <Input
-                    label="Contact Email"
-                    value={formData.contact_email}
-                    onChange={(e) => setFormData({ ...formData, contact_email: e.target.value })}
-                    placeholder="contact@supplier.com"
-                    type="email"
-                  />
-                  <Input
-                    label="Contact Phone"
-                    value={formData.contact_phone}
-                    onChange={(e) => setFormData({ ...formData, contact_phone: e.target.value })}
-                    placeholder="+1-555-0123"
-                  />
-                  <Input
-                    label="Address"
-                    value={formData.address}
-                    onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-                    placeholder="123 Business St, City, State"
-                  />
-                  <div className="w-full">
-                    <label className="block text-sm font-medium mb-2">Lead Time (days)</label>
-                    <input
-                      type="number"
-                      min="0"
-                      max="365"
-                      value={formData.lead_time_days}
-                      onChange={(e) => setFormData({ ...formData, lead_time_days: parseInt(e.target.value) || 0 })}
-                      className="w-full px-3 py-2 border border-border rounded-md focus:outline-none focus:ring-2 focus:ring-primary/20"
-                    />
-                  </div>
-                  <div className="w-full">
-                    <label className="block text-sm font-medium mb-2">Rating (0-5)</label>
-                    <input
-                      type="number"
-                      min="0"
-                      max="5"
-                      step="0.1"
-                      value={formData.rating}
-                      onChange={(e) => setFormData({ ...formData, rating: parseFloat(e.target.value) || 0 })}
-                      className="w-full px-3 py-2 border border-border rounded-md focus:outline-none focus:ring-2 focus:ring-primary/20"
-                    />
-                  </div>
-                  <div className="w-full">
-                    <label className="block text-sm font-medium mb-2">Rating (0-5)</label>
-                    <input
-                      type="number"
-                      min="0"
-                      max="5"
-                      step="0.1"
-                      value={formData.rating}
-                      onChange={(e) => setFormData({ ...formData, rating: parseFloat(e.target.value) || 0 })}
-                      className="w-full px-3 py-2 border border-border rounded-md focus:outline-none focus:ring-2 focus:ring-primary/20"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    id="is_active_edit"
-                    checked={formData.isActive}
-                    onChange={(e) => setFormData({ ...formData, isActive: e.target.checked })}
-                    className="rounded border-border"
-                  />
-                  <label htmlFor="is_active_edit" className="text-sm font-medium">Active Supplier</label>
-                </div>
-
-                <div className="flex gap-3">
-                  <Button type="submit" className="flex items-center gap-2">
-                    <Edit className="h-4 w-4" />
-                    Update Supplier
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => {
-                      resetForm();
-                      setActiveTab('current');
-                    }}
-                  >
-                    Cancel
-                  </Button>
-                </div>
-              </form>
-            </CardContent>
-          </Card>
-        </div>
-      )}
-      {activeTab === 'add' && (
-          <div className="space-y-4">
-          <h1 className="text-3xl font-heading font-bold tracking-tight">Add New Supplier</h1>
-
-          <Card className="border border-border">
-            <CardContent className="p-6">
-              <form onSubmit={handleAddSupplier} className="space-y-6">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <Input
-                    label="Company Name*"
-                    value={formData.name}
-                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                    placeholder="TechParts Supply Co."
-                    required
-            />
-              <Input
-                label="Contact Email"
-                value={formData.contact_email}
-                onChange={(e) => setFormData({ ...formData, contact_email: e.target.value })}
-                placeholder="contact@supplier.com"
-                type="email"
-              />
-              <Input
-                label="Contact Phone"
-                value={formData.contact_phone}
-                onChange={(e) => setFormData({ ...formData, contact_phone: e.target.value })}
-                placeholder="+1-555-0123"
-              />
-              <Input
-                label="Address"
-                value={formData.address}
-                onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-                placeholder="123 Business St, City, State"
-              />
-
-                  <div className="w-full">
-                    <label className="block text-sm font-medium mb-2">Lead Time (days)</label>
-            <div className="flex items-center gap-2">
-              <input
-                        type="number"
-                        className="flex h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        value={formData.lead_time_days}
-                        min={1}
-                        max={365}
-                        onChange={(e) => setFormData({ ...formData, lead_time_days: Number(e.target.value) || 1 })}
-                      />
-                      <Button type="button" variant="outline" size="icon" onClick={leadTimeControls.dec} aria-label="Decrease lead time">
-                        -
-                      </Button>
-                      <Button type="button" variant="outline" size="icon" onClick={leadTimeControls.inc} aria-label="Increase lead time">
-                        +
-                      </Button>
-            </div>
-          </div>
-
-              <Input
-                label="Contact Email"
-                type="email"
-                value={formData.contact_email}
-                onChange={(e) => setFormData({ ...formData, contact_email: e.target.value })}
-                placeholder="orders@company.com"
-              />
-
-                  <div className="flex items-center gap-3 pt-7">
-              <input
-                type="checkbox"
-                checked={formData.isActive}
-                onChange={(e) => setFormData({ ...formData, isActive: e.target.checked })}
-                className="w-4 h-4 rounded border-input"
-              />
-                    <span className="text-sm font-medium">Active</span>
-            </div>
-          </div>
-
-                <div>
-            <Button type="submit" className="gap-2">
-                    <Plus className="h-4 w-4" />
-                    Add Supplier
+            <Button type="submit" disabled={submitting} className="gap-2">
+              <Plus className="h-4 w-4" />
+              {submitting ? 'Creating...' : 'Create Supplier'}
             </Button>
           </div>
         </form>
-            </CardContent>
-          </Card>
-              </div>
-      )}
+      </Modal>
 
-      {/* Delete Confirmation Dialog */}
-      {showDeleteDialog && supplierToDelete && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-lg p-6 max-w-md w-full mx-4">
-            <div className="flex items-center gap-3 mb-4">
-              <div className="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center">
-                <Trash2 className="h-6 w-6 text-red-600" />
-              </div>
-              <div>
-                <h3 className="text-lg font-semibold">Delete Supplier</h3>
-                <p className="text-muted-foreground">This action cannot be undone.</p>
-              </div>
+      {/* Edit Supplier Modal */}
+      <Modal
+        isOpen={Boolean(editingSupplier)}
+        onClose={() => !submitting && setEditingSupplier(null)}
+        title="Edit Supplier"
+        description={editingSupplier ? `Update details for ${editingSupplier.name}` : ''}
+        size="lg"
+      >
+        <form onSubmit={handleUpdateSupplier} className="space-y-4">
+          <SupplierFormFields
+            data={editFormData}
+            setData={setEditFormData}
+            activeLabel="Active Supplier"
+          />
+          <div className="flex items-center justify-end gap-3 pt-4 border-t border-border">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setEditingSupplier(null)}
+              disabled={submitting}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={submitting}>
+              {submitting ? 'Updating...' : 'Save Changes'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Delete Confirmation Modal */}
+      <Modal
+        isOpen={Boolean(supplierToDelete)}
+        onClose={() => setSupplierToDelete(null)}
+        title="Delete Supplier"
+        description="This action permanently removes the vendor from this company."
+        size="sm"
+      >
+        <div className="space-y-5">
+          <div className="flex items-center gap-3 p-3.5 rounded-xl bg-red-500/10 border border-red-500/20">
+            <div className="w-10 h-10 rounded-full bg-red-500/15 flex items-center justify-center text-red-500 shrink-0">
+              <Trash2 className="h-5 w-5" />
             </div>
-            
-            <div className="mb-6">
-              <p className="text-sm">
-                Are you sure you want to delete <strong>{supplierToDelete.name}</strong>?
-              </p>
-              <p className="text-xs text-muted-foreground mt-2">
-                This will permanently remove the supplier from your system.
-              </p>
-            </div>
-            
-            <div className="flex justify-end gap-3">
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setShowDeleteDialog(false);
-                  setSupplierToDelete(null);
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="destructive"
-                onClick={handleDeleteSupplier}
-                className="flex items-center gap-2"
-              >
-                <Trash2 className="h-4 w-4" />
-                Delete
-              </Button>
-            </div>
+            <p className="text-sm text-foreground">
+              Are you sure you want to delete{' '}
+              <strong className="font-semibold">{supplierToDelete?.name}</strong>?
+            </p>
+          </div>
+
+          <div className="flex items-center justify-end gap-3">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setSupplierToDelete(null)}
+              disabled={deleting}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={handleConfirmDelete}
+              disabled={deleting}
+              className="gap-2"
+            >
+              <Trash2 className="h-4 w-4" />
+              {deleting ? 'Deleting...' : 'Delete Supplier'}
+            </Button>
           </div>
         </div>
-      )}
+      </Modal>
     </div>
   );
 };

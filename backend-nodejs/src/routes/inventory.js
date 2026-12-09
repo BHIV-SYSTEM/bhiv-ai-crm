@@ -6,6 +6,7 @@ import { protect } from '../middleware/auth.js';
 import { isAdminOrManager } from '../middleware/authorize.js';
 import { validate } from '../middleware/validate.js';
 import { HTTP_STATUS, INVENTORY_CHANGE_TYPE } from '../config/constants.js';
+import { tenantFilter, canAccessTenantDoc } from '../utils/tenantScope.js';
 
 const router = express.Router();
 
@@ -19,7 +20,7 @@ router.get('/logs', isAdminOrManager, async (req, res) => {
   try {
     const { productId, changeType, page = 1, limit = 50 } = req.query;
     
-    const query = {};
+    const query = { ...tenantFilter(req, { allowAllForSuperAdmin: true }) };
     
     if (productId) {
       query.productId = productId;
@@ -78,6 +79,12 @@ router.post('/adjust', isAdminOrManager, [
         message: 'Product not found'
       });
     }
+    if (!canAccessTenantDoc(req, product)) {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        message: 'Forbidden: product belongs to another company'
+      });
+    }
 
     const previousStock = product.stockQuantity;
     const newStock = previousStock + quantity;
@@ -94,6 +101,7 @@ router.post('/adjust', isAdminOrManager, [
 
     // Create inventory log
     const log = await InventoryLog.create({
+      tenant_id: product.tenant_id,
       productId: product._id,
       changeType,
       quantityChanged: quantity,
@@ -125,7 +133,9 @@ router.post('/adjust', isAdminOrManager, [
 // @access  Private/Admin/Manager
 router.get('/low-stock', isAdminOrManager, async (req, res) => {
   try {
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
     const products = await Product.find({
+      ...tFilter,
       $expr: { $lt: ['$stockQuantity', '$minThreshold'] },
       isActive: true
     })
@@ -149,14 +159,16 @@ router.get('/low-stock', isAdminOrManager, async (req, res) => {
 // @access  Private/Admin/Manager
 router.get('/stats', isAdminOrManager, async (req, res) => {
   try {
-    const totalProducts = await Product.countDocuments({ isActive: true });
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
+    const totalProducts = await Product.countDocuments({ ...tFilter, isActive: true });
     const lowStockCount = await Product.countDocuments({
+      ...tFilter,
       $expr: { $lt: ['$stockQuantity', '$minThreshold'] },
       isActive: true
     });
-    const outOfStockCount = await Product.countDocuments({ stockQuantity: 0, isActive: true });
+    const outOfStockCount = await Product.countDocuments({ ...tFilter, stockQuantity: 0, isActive: true });
 
-    const products = await Product.find({ isActive: true });
+    const products = await Product.find({ ...tFilter, isActive: true });
     const totalStockValue = products.reduce((sum, p) => sum + (p.costPrice * p.stockQuantity), 0);
     const totalStockItems = products.reduce((sum, p) => sum + p.stockQuantity, 0);
 

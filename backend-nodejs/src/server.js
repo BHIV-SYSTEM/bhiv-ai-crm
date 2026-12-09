@@ -6,11 +6,13 @@ import rateLimit from 'express-rate-limit';
 import dotenv from 'dotenv';
 import mongoose from 'mongoose';
 import connectDatabase from './config/database.js';
+import bootstrapPlatform from './utils/bootstrapPlatform.js';
 import errorHandler from './middleware/errorHandler.js';
 import { protect } from './middleware/auth.js';
 
 // Import routes
 import authRoutes from './routes/auth.js';
+import companyRoutes from './routes/companies.js';
 import userRoutes from './routes/users.js';
 import productRoutes from './routes/products.js';
 import orderRoutes from './routes/orders.js';
@@ -40,8 +42,15 @@ dotenv.config();
 // Initialize Express app
 const app = express();
 
-// Connect to MongoDB
-connectDatabase();
+// Connect to MongoDB & bootstrap platform defaults (default company, super_admin, indexes)
+mongoose.connection.on('connected', () => {
+  bootstrapPlatform();
+});
+connectDatabase().then(() => {
+  if (mongoose.connection.readyState === 1) {
+    bootstrapPlatform();
+  }
+});
 
 // CORS configuration (MUST be before helmet and everything else to handle preflight)
 const allowedOrigins = [
@@ -63,7 +72,7 @@ app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Credentials', 'true');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS');
     const reqHeaders = req.headers['access-control-request-headers'];
-    res.setHeader('Access-Control-Allow-Headers', reqHeaders || 'Content-Type, Authorization, X-Requested-With, Accept, Origin, Cache-Control, Pragma, Expires, ngrok-skip-browser-warning');
+    res.setHeader('Access-Control-Allow-Headers', reqHeaders || 'Content-Type, Authorization, X-Requested-With, Accept, Origin, Cache-Control, Pragma, Expires, ngrok-skip-browser-warning, X-Tenant-Id');
   }
   if (req.method === 'OPTIONS') {
     return res.status(204).end();
@@ -85,7 +94,7 @@ const corsOptions = {
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin', 'Cache-Control', 'Pragma', 'Expires', 'ngrok-skip-browser-warning'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin', 'Cache-Control', 'Pragma', 'Expires', 'ngrok-skip-browser-warning', 'X-Tenant-Id'],
   exposedHeaders: ['Content-Range', 'X-Content-Range'],
   optionsSuccessStatus: 204,
 };
@@ -151,6 +160,7 @@ app.get('/setu/health', healthHandler);
 
 // API routes
 app.use('/api/auth', authRoutes);
+app.use('/api/companies', companyRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/products', productRoutes);
 app.use('/api/orders', orderRoutes);

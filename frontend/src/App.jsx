@@ -1,12 +1,13 @@
 import React, { Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
-import { Toaster } from 'react-hot-toast';
+import AppToaster from './components/common/ui/AppToaster';
 import Layout from './components/layout/Layout';
 import ProtectedRoute from './components/ProtectedRoute';
 // MongoDB Backend Auth
-import { AuthProvider } from './context/MongoAuthContext';
+import { AuthProvider, useAuth } from './context/MongoAuthContext';
 import { ROUTES } from './utils/constants';
 import Login from './pages/auth/Login';
+import LandingPage from './pages/LandingPage';
 
 // Lazy-loaded pages for fast initial load & route-level code splitting
 const Dashboard = lazy(() => import('./pages/Dashboard'));
@@ -29,6 +30,7 @@ const Emails = lazy(() => import('./pages/Emails'));
 const Reports = lazy(() => import('./pages/Reports'));
 const Settings = lazy(() => import('./pages/Settings'));
 const Users = lazy(() => import('./pages/Users'));
+const Companies = lazy(() => import('./pages/Companies'));
 const SupplierShowcase = lazy(() => import('./pages/SupplierShowcase'));
 const CustomerDashboard = lazy(() => import('./pages/CustomerDashboard'));
 const CustomerOrders = lazy(() => import('./pages/customer/CustomerOrders'));
@@ -57,6 +59,21 @@ const PageLoader = () => (
   </div>
 );
 
+/**
+ * Root entry point: unauthenticated visitors see the Landing Page BEFORE login
+ * or splash screen; authenticated users enter their role-scoped workspace.
+ */
+const RootEntry = () => {
+  const { isAuthenticated, loading } = useAuth();
+  if (loading) return <PageLoader />;
+  if (!isAuthenticated) return <LandingPage />;
+  return (
+    <ProtectedRoute>
+      <Layout />
+    </ProtectedRoute>
+  );
+};
+
 function App() {
   return (
     <Router
@@ -68,6 +85,9 @@ function App() {
       <AuthProvider>
         <Suspense fallback={<PageLoader />}>
           <Routes>
+          {/* Public Landing Page */}
+          <Route path="/welcome" element={<LandingPage />} />
+
           {/* Auth Routes */}
           <Route path="/auth/login" element={<Login />} />
           <Route path="/auth/signup" element={<Signup />} />
@@ -76,12 +96,8 @@ function App() {
           <Route path="/auth/verify-email" element={<VerifyEmail />} />
           <Route path="/auth/callback" element={<OAuthCallback />} />
 
-          {/* Protected Dashboard Routes */}
-          <Route path="/" element={
-            <ProtectedRoute>
-              <Layout />
-            </ProtectedRoute>
-          }>
+          {/* Root Entry: Landing Page when signed out, Protected Dashboard when signed in */}
+          <Route path="/" element={<RootEntry />}>
             <Route index element={<Dashboard />} />
             <Route path={ROUTES.UNIFIED} element={<UnifiedDashboard />} />
             <Route path={ROUTES.LOGISTICS} element={<Logistics />} />
@@ -103,6 +119,7 @@ function App() {
             <Route path="/analytics" element={<Reports />} />
             <Route path={ROUTES.SETTINGS} element={<Settings />} />
             <Route path={ROUTES.USERS} element={<Users />} />
+            <Route path={ROUTES.COMPANIES} element={<Companies />} />
             <Route path={ROUTES.SHOWCASE} element={<SupplierShowcase />} />
             <Route path={ROUTES.BRIGHT_CONNECTION} element={<BrightConnectionDemo />} />
             <Route path={ROUTES.FIELD_REVIEWS} element={<FieldProofReviews />} />
@@ -139,31 +156,7 @@ function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Suspense>
-        <Toaster
-          position="top-right"
-          toastOptions={{
-            style: {
-              background: '#0f172a',
-              color: '#f8fafc',
-              border: '1px solid rgba(255, 255, 255, 0.15)',
-              borderRadius: '0.75rem',
-              fontSize: '0.875rem',
-              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.5)',
-            },
-            success: {
-              iconTheme: {
-                primary: '#10b981',
-                secondary: '#0f172a',
-              },
-            },
-            error: {
-              iconTheme: {
-                primary: '#ef4444',
-                secondary: '#0f172a',
-              },
-            },
-          }}
-        />
+        <AppToaster />
       </AuthProvider>
     </Router>
   );

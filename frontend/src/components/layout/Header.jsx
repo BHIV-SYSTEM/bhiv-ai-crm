@@ -1,5 +1,5 @@
 import React from 'react';
-import { Menu, Search, Bell, Moon, Sun, LogOut, Settings, ChevronDown, CheckCheck, CheckCircle2, ArrowRight } from 'lucide-react';
+import { Menu, Search, Bell, Moon, Sun, LogOut, Settings, ChevronDown, CheckCheck, CheckCircle2, ArrowRight, Building2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/MongoAuthContext';
 import { cn } from '@/utils/helpers';
@@ -8,6 +8,7 @@ import Button from '../common/ui/Button';
 import { dashboardAPI } from '../../services/api/dashboardAPI';
 import { financialAPI } from '../../services/api/financialAPI';
 import { notificationAPI } from '../../services/api/notificationAPI';
+import { companyAPI } from '../../services/api/companyAPI';
 import { formatRelativeTime } from '@/utils/dateUtils';
 
 const STAFF_SEARCH_ITEMS = [
@@ -17,8 +18,7 @@ const STAFF_SEARCH_ITEMS = [
   { label: 'Product Catalog', category: 'CRM & Logistics', path: ROUTES.PRODUCTS },
   { label: 'Supplier Management', category: 'CRM & Logistics', path: ROUTES.SUPPLIERS },
   { label: 'Salesman Tracking', category: 'Field Ops', path: ROUTES.SALESMAN_TRACKING },
-  { label: 'Proof Approvals', category: 'Field Ops', path: ROUTES.FIELD_REVIEWS },
-  { label: 'Bright Connection Demo', category: 'Field Ops', path: ROUTES.BRIGHT_CONNECTION },
+  { label: 'Tally Receivables', category: 'Finance & Ledger', path: ROUTES.BRIGHT_CONNECTION },
   { label: 'Sellers & Dispatch', category: 'Fulfillment', path: ROUTES.SELLER_PORTAL },
   { label: 'Customer Portal', category: 'Storefront', path: ROUTES.CUSTOMER_PORTAL },
   { label: 'EMS Automation', category: 'AI & Automation', path: ROUTES.EMAILS },
@@ -53,12 +53,44 @@ export const Header = ({ onMenuClick, isDark, onThemeToggle }) => {
   const [searchQuery, setSearchQuery] = React.useState('');
   const [searchOpen, setSearchOpen] = React.useState(false);
   const [activeSearchIdx, setActiveSearchIdx] = React.useState(0);
+  const [myCompany, setMyCompany] = React.useState(null);
+  const [companiesList, setCompaniesList] = React.useState([]);
+  const [activeTenant, setActiveTenant] = React.useState(
+    () => localStorage.getItem('setu_active_tenant') || 'all'
+  );
   const searchInputRef = React.useRef(null);
   const allAlertIdsRef = React.useRef([]);
-  const { user, profile, logout, isCustomer } = useAuth();
+  const { user, profile, logout, isCustomer, isSuperAdmin } = useAuth();
   const navigate = useNavigate();
 
+  React.useEffect(() => {
+    if (!user) return;
+    companyAPI
+      .getMyCompany()
+      .then((res) => setMyCompany(res.data?.data?.company || null))
+      .catch(() => {});
+    if (isSuperAdmin) {
+      companyAPI
+        .getCompanies()
+        .then((res) => setCompaniesList(res.data?.data?.companies || []))
+        .catch(() => {});
+    }
+  }, [user, isSuperAdmin]);
+
+  const handleTenantSwitch = (nextTenant) => {
+    setActiveTenant(nextTenant);
+    if (!nextTenant || nextTenant === 'all') {
+      localStorage.removeItem('setu_active_tenant');
+    } else {
+      localStorage.setItem('setu_active_tenant', nextTenant);
+    }
+    window.location.reload();
+  };
+
   const quickNavItems = React.useMemo(() => {
+    const staffItems = isSuperAdmin
+      ? [{ label: 'Companies Management', category: 'Platform', path: ROUTES.COMPANIES }, ...STAFF_SEARCH_ITEMS]
+      : STAFF_SEARCH_ITEMS;
     const base = isCustomer
       ? CUSTOMER_SEARCH_ITEMS
       : user?.role === 'seller'
@@ -67,13 +99,13 @@ export const Header = ({ onMenuClick, isDark, onThemeToggle }) => {
       ? [{ label: 'Field Agent Portal', category: 'Field Ops', path: ROUTES.FIELD_AGENT }]
       : user?.role === 'salesman'
       ? [{ label: 'Salesman Portal', category: 'Field Ops', path: ROUTES.SALESMAN }]
-      : STAFF_SEARCH_ITEMS;
+      : staffItems;
     const q = searchQuery.trim().toLowerCase();
     if (!q) return base.slice(0, 6);
     return base
       .filter((item) => item.label.toLowerCase().includes(q) || item.category.toLowerCase().includes(q))
       .slice(0, 6);
-  }, [isCustomer, user?.role, searchQuery]);
+  }, [isCustomer, isSuperAdmin, user?.role, searchQuery]);
 
   React.useEffect(() => {
     const onKeyDown = (e) => {
@@ -111,7 +143,9 @@ export const Header = ({ onMenuClick, isDark, onThemeToggle }) => {
     if (alertsRes.status === 'fulfilled') {
       const res = alertsRes.value;
       const raw = res.data?.data?.alerts || res.data?.alerts || (Array.isArray(res.data) ? res.data : []);
-      apiAlerts = Array.isArray(raw) ? raw : [];
+      apiAlerts = Array.isArray(raw)
+        ? raw.filter((a) => !['field_proof', 'field_arrived', 'field_verified', 'field_rejected'].includes(a.type))
+        : [];
     }
 
     const personalUnread =
@@ -186,9 +220,9 @@ export const Header = ({ onMenuClick, isDark, onThemeToggle }) => {
     if (alert.targetUrl) {
       navigate(alert.targetUrl);
     } else if (alert.taskId) {
-      navigate(`/field-reviews?taskId=${encodeURIComponent(alert.taskId)}`);
+      navigate('/salesman-tracking');
     } else {
-      navigate('/field-reviews');
+      navigate('/notifications');
     }
   };
 
@@ -267,34 +301,60 @@ export const Header = ({ onMenuClick, isDark, onThemeToggle }) => {
   };
 
   return (
-    <header className="h-14 bg-white dark:bg-[#0f172a] border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30 select-none">
-      <div className="h-full flex items-center justify-between px-4 sm:px-6">
+    <header className="h-14 bg-white/95 dark:bg-[#0f172a]/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/90 sticky top-0 z-30 select-none">
+      <div className="h-full flex items-center justify-between gap-3 px-4 sm:px-5 lg:px-6">
         {/* Left section */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
           <Button
             variant="ghost"
             size="icon"
             onClick={onMenuClick}
-            className="lg:hidden h-8 w-8 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+            className="lg:hidden h-8 w-8 shrink-0 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
             aria-label="Open menu"
           >
             <Menu className="h-4 w-4" />
           </Button>
           
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-semibold text-slate-800 dark:text-slate-100 hidden sm:inline tracking-tight">SETU Business Suite</span>
-            <span className="text-[11px] bg-blue-500/10 text-blue-600 dark:text-blue-400 px-2.5 py-0.5 rounded-full font-medium border border-blue-500/20 hidden md:inline-flex items-center gap-1.5 shadow-xs">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-sm font-semibold text-slate-800 dark:text-slate-100 hidden sm:inline tracking-tight whitespace-nowrap shrink-0">
+              SETU Business Suite
+            </span>
+            <span className="text-[11px] bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 px-2 py-0.5 rounded-full font-medium border border-emerald-500/20 hidden xl:inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
               v2.4 Live
             </span>
+            {isSuperAdmin ? (
+              <div className="relative hidden sm:inline-flex items-center shrink-0">
+                <Building2 className="h-3.5 w-3.5 text-blue-500 absolute left-2.5 pointer-events-none" />
+                <select
+                  value={activeTenant}
+                  onChange={(e) => handleTenantSwitch(e.target.value)}
+                  title="Switch Active Company Workspace"
+                  className="h-8 pl-8 pr-7 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/80 hover:border-blue-500/40 text-xs font-medium text-slate-700 dark:text-slate-200 appearance-none cursor-pointer focus:outline-none focus:ring-1 focus:ring-blue-500/50 transition-colors max-w-[185px] truncate"
+                >
+                  <option value="all">All Companies (Platform)</option>
+                  {companiesList.map((c) => (
+                    <option key={c.tenant_id} value={c.tenant_id}>
+                      {c.name}{c.code ? ` (${c.code})` : ''}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="h-3.5 w-3.5 text-slate-400 absolute right-2 pointer-events-none" />
+              </div>
+            ) : myCompany?.name ? (
+              <span className="hidden md:inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 max-w-[190px] whitespace-nowrap shrink-0">
+                <Building2 className="h-3.5 w-3.5 text-blue-500 shrink-0" />
+                <span className="truncate">{myCompany.name}</span>
+              </span>
+            ) : null}
           </div>
         </div>
 
         {/* Right section */}
-        <div className="flex items-center gap-2 sm:gap-3">
-          {/* Search with ⌘K quick navigation */}
-          <div className="relative hidden md:block">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
+        <div className="flex items-center gap-2 shrink-0">
+          {/* Search with Ctrl+K quick navigation */}
+          <div className="relative hidden md:flex items-center">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400 pointer-events-none" />
             <input
               ref={searchInputRef}
               type="text"
@@ -306,8 +366,8 @@ export const Header = ({ onMenuClick, isDark, onThemeToggle }) => {
                 setActiveSearchIdx(0);
                 setSearchOpen(true);
               }}
-              placeholder="Jump to page or module... (⌘K)"
-              className="pl-8 pr-3 py-1.5 w-60 lg:w-72 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500/50 focus:border-blue-500/50 transition-all placeholder:text-slate-400 shadow-xs"
+              placeholder="Search pages & modules..."
+              className="pl-8 pr-14 h-8 w-52 lg:w-64 xl:w-72 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-900/90 text-xs text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500/50 focus:border-blue-500/50 transition-all placeholder:text-slate-400 dark:placeholder:text-slate-500"
               onKeyDown={(e) => {
                 if (e.key === 'ArrowDown') {
                   e.preventDefault();
@@ -327,6 +387,9 @@ export const Header = ({ onMenuClick, isDark, onThemeToggle }) => {
                 }
               }}
             />
+            <kbd className="hidden lg:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono font-medium text-slate-400 dark:text-slate-400 bg-slate-200/70 dark:bg-slate-800 border border-slate-300/60 dark:border-slate-700 rounded pointer-events-none absolute right-2 top-1/2 -translate-y-1/2">
+              Ctrl K
+            </kbd>
             {searchOpen && (
               <div className="absolute right-0 top-full mt-1.5 w-72 bg-white dark:bg-slate-900 rounded-xl shadow-xl border border-slate-200 dark:border-slate-800 z-50 py-1.5 overflow-hidden">
                 {quickNavItems.length > 0 ? (
@@ -384,11 +447,17 @@ export const Header = ({ onMenuClick, isDark, onThemeToggle }) => {
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
                 <input
                   type="text"
-                  placeholder="Search CRM..."
-                  className="mobile-search-input pl-9 pr-3 py-1.5 w-full rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search pages & modules..."
+                  className="mobile-search-input pl-9 pr-3 py-2 w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-1 focus:ring-blue-500"
                   onBlur={() => setTimeout(() => setShowSearch(false), 200)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Escape') {
+                    if (e.key === 'Enter' && quickNavItems[0]) {
+                      navigate(quickNavItems[0].path);
+                      setSearchQuery('');
+                      setShowSearch(false);
+                    } else if (e.key === 'Escape') {
                       setShowSearch(false);
                     }
                   }}
@@ -485,7 +554,7 @@ export const Header = ({ onMenuClick, isDark, onThemeToggle }) => {
                             <div className="flex items-center justify-between mt-1.5 pt-1 text-[10px] text-muted-foreground/80">
                               <span>{formatRelativeTime(alert.timestamp)}</span>
                               <span className="text-primary font-bold hover:underline flex items-center gap-0.5">
-                                Review & Accept →
+                                View Details →
                               </span>
                             </div>
                           </div>

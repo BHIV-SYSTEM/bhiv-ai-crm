@@ -70,7 +70,7 @@ export const fieldAgentAuth = async (req, res, next) => {
       });
     }
 
-    if (user.role !== 'field_agent' && user.role !== 'admin' && user.role !== 'manager') {
+    if (!['field_agent', 'admin', 'manager', 'super_admin'].includes(user.role)) {
       return res.status(403).json({
         success: false,
         message: 'Field Agent, Admin, or Manager access is required.',
