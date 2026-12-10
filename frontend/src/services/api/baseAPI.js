@@ -19,6 +19,9 @@ apiClient.interceptors.request.use(
     if (activeTenant && activeTenant !== 'all') {
       config.headers['X-Tenant-Id'] = activeTenant;
     }
+    if (config.data instanceof FormData && config.headers) {
+      delete config.headers['Content-Type'];
+    }
     return config;
   },
   (error) => {

@@ -6,6 +6,8 @@ const BOILERPLATE_PREFIXES = [
   'total amount:',
   'group:',
   'created by https://bizanalyst.in',
+  'synthetic demo data',
+  'fictional demo data',
 ];
 
 function parseAmount(raw) {
@@ -150,10 +152,17 @@ export async function parseReceivablePdfBuffer(buffer, fileName = 'Receivable-22
         continue;
       }
 
-      // Skip wrapped second line of table header ("Amount" + "by days")
+      // Skip wrapped lines of table header ("Pending Overdue" above or "Amount by days" below)
+      if (
+        (low === 'pending overdue' || low === 'amount by days' || low === 'by days') &&
+        line.items.every((it) => it.x >= 280)
+      ) {
+        expectHeaderWrap = false;
+        continue;
+      }
       if (expectHeaderWrap) {
         expectHeaderWrap = false;
-        if (low === 'amount by days' || (low.includes('amount') && low.includes('by days'))) {
+        if (low.includes('amount') && low.includes('by days')) {
           continue;
         }
       }
@@ -164,8 +173,13 @@ export async function parseReceivablePdfBuffer(buffer, fileName = 'Receivable-22
         expectHeaderWrap = true;
         if (pendingNameParts.length > 0) {
           if (currentCustomer) customers.push(currentCustomer);
+          const cleanedParts =
+            pendingNameParts.length >= 2 &&
+            /-\s*navi mumbai$/i.test(pendingNameParts[pendingNameParts.length - 1])
+              ? pendingNameParts.slice(0, -1)
+              : pendingNameParts;
           currentCustomer = {
-            customer_name: pendingNameParts.join(' ').replace(/\s+/g, ' ').trim(),
+            customer_name: cleanedParts.join(' ').replace(/\s+/g, ' ').trim(),
             entries: [],
             total: null,
             closed: false,
@@ -175,9 +189,10 @@ export async function parseReceivablePdfBuffer(buffer, fileName = 'Receivable-22
         continue;
       }
 
-      // Detect Grand Total box on last page: e.g. line.items = ["Total", "11,49,012"] with no date/due
+      // Detect Grand Total box on last page (only AFTER current customer block is already closed)
       if (
         p === doc.numPages &&
+        (!currentCustomer || currentCustomer.closed) &&
         line.items.length === 2 &&
         line.items[0].str.toLowerCase() === 'total' &&
         line.items[0].x >= 180 &&

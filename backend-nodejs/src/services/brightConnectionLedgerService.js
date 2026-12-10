@@ -29,26 +29,47 @@ const BUNDLED_RECEIVABLES_JSON = path.join(NODE_ROOT, 'src', 'data', 'bright_con
 const REPO_RECEIVABLES_JSON = path.join(REPO_ROOT, 'data', 'bright_connection_receivables.json');
 
 const MUMBAI_LOCALITIES = [
-  { match: ['VILE PARLE', 'VILEPARLE', 'VILES PARLE'], area: 'Vile Parle', lat: 19.0990, lng: 72.8439 },
-  { match: ['SANTACRUZ', 'SANTACRUZE'], area: 'Santacruz', lat: 19.0843, lng: 72.8380 },
-  { match: ['KHAR'], area: 'Khar', lat: 19.0700, lng: 72.8338 },
-  { match: ['BANDRA'], area: 'Bandra East', lat: 19.0607, lng: 72.8465 },
-  { match: ['MAROL'], area: 'Marol, Andheri East', lat: 19.1192, lng: 72.8826 },
-  { match: ['SAKINAKA', 'SAKI VIHAR', 'ASALFA'], area: 'Sakinaka / Andheri East', lat: 19.1030, lng: 72.8880 },
-  { match: ['CHANDIVALI', 'POWAI', 'TUNGA'], area: 'Powai / Chandivali', lat: 19.1176, lng: 72.9060 },
-  { match: ['JUHU'], area: 'Juhu', lat: 19.1075, lng: 72.8263 },
-  { match: ['GHATKOPAR'], area: 'Ghatkopar West', lat: 19.0868, lng: 72.9080 },
-  { match: ['MAHAKALI', 'JB NAGAR', 'ANDHERI', 'ANDHRI'], area: 'Andheri East', lat: 19.1136, lng: 72.8697 },
+  // Navi Mumbai & Thane nodes
+  { match: ['AIROLI'], area: 'Airoli, Navi Mumbai', city: 'Navi Mumbai', lat: 19.1579, lng: 72.9935 },
+  { match: ['RABALE'], area: 'Rabale, Navi Mumbai', city: 'Navi Mumbai', lat: 19.1384, lng: 73.0031 },
+  { match: ['GHANSOLI'], area: 'Ghansoli, Navi Mumbai', city: 'Navi Mumbai', lat: 19.1255, lng: 72.9993 },
+  { match: ['KOPARKHAIRANE', 'KOPERKHAIRANE', 'KOPAR KHAIRANE'], area: 'Koparkhairane, Navi Mumbai', city: 'Navi Mumbai', lat: 19.1030, lng: 73.0050 },
+  { match: ['VASHI'], area: 'Vashi, Navi Mumbai', city: 'Navi Mumbai', lat: 19.0771, lng: 72.9986 },
+  { match: ['TURBHE'], area: 'Turbhe, Navi Mumbai', city: 'Navi Mumbai', lat: 19.0757, lng: 73.0169 },
+  { match: ['SANPADA'], area: 'Sanpada, Navi Mumbai', city: 'Navi Mumbai', lat: 19.0632, lng: 73.0099 },
+  { match: ['JUINAGAR'], area: 'Juinagar, Navi Mumbai', city: 'Navi Mumbai', lat: 19.0548, lng: 73.0193 },
+  { match: ['NERUL'], area: 'Nerul, Navi Mumbai', city: 'Navi Mumbai', lat: 19.0330, lng: 73.0297 },
+  { match: ['SEAWOODS', 'SEAWOOD'], area: 'Seawoods, Navi Mumbai', city: 'Navi Mumbai', lat: 19.0217, lng: 73.0185 },
+  { match: ['CBD BELAPUR', 'BELAPUR'], area: 'CBD Belapur, Navi Mumbai', city: 'Navi Mumbai', lat: 19.0178, lng: 73.0389 },
+  { match: ['KHARGHAR'], area: 'Kharghar, Navi Mumbai', city: 'Navi Mumbai', lat: 19.0473, lng: 73.0699 },
+  { match: ['KAMOTHE'], area: 'Kamothe, Navi Mumbai', city: 'Navi Mumbai', lat: 19.0176, lng: 73.0956 },
+  { match: ['KALAMBOLI'], area: 'Kalamboli, Navi Mumbai', city: 'Navi Mumbai', lat: 19.0335, lng: 73.1037 },
+  { match: ['PANVEL'], area: 'Panvel, Navi Mumbai', city: 'Navi Mumbai', lat: 18.9894, lng: 73.1175 },
+  { match: ['ULWE'], area: 'Ulwe, Navi Mumbai', city: 'Navi Mumbai', lat: 18.9737, lng: 73.0285 },
+  { match: ['TALOJA'], area: 'Taloja, Navi Mumbai', city: 'Navi Mumbai', lat: 19.0715, lng: 73.1180 },
+  { match: ['THANE'], area: 'Thane West', city: 'Thane', lat: 19.2183, lng: 72.9781 },
+  // Mumbai Suburban localities
+  { match: ['VILE PARLE', 'VILEPARLE', 'VILES PARLE'], area: 'Vile Parle', city: 'Mumbai', lat: 19.0990, lng: 72.8439 },
+  { match: ['SANTACRUZ', 'SANTACRUZE'], area: 'Santacruz', city: 'Mumbai', lat: 19.0843, lng: 72.8380 },
+  { match: ['KHAR'], area: 'Khar', city: 'Mumbai', lat: 19.0700, lng: 72.8338 },
+  { match: ['BANDRA'], area: 'Bandra East', city: 'Mumbai', lat: 19.0607, lng: 72.8465 },
+  { match: ['MAROL'], area: 'Marol, Andheri East', city: 'Mumbai', lat: 19.1192, lng: 72.8826 },
+  { match: ['SAKINAKA', 'SAKI VIHAR', 'ASALFA'], area: 'Sakinaka / Andheri East', city: 'Mumbai', lat: 19.1030, lng: 72.8880 },
+  { match: ['CHANDIVALI', 'POWAI', 'TUNGA'], area: 'Powai / Chandivali', city: 'Mumbai', lat: 19.1176, lng: 72.9060 },
+  { match: ['JUHU'], area: 'Juhu', city: 'Mumbai', lat: 19.1075, lng: 72.8263 },
+  { match: ['GHATKOPAR'], area: 'Ghatkopar West', city: 'Mumbai', lat: 19.0868, lng: 72.9080 },
+  { match: ['MAHAKALI', 'JB NAGAR', 'ANDHERI', 'ANDHRI'], area: 'Andheri East', city: 'Mumbai', lat: 19.1136, lng: 72.8697 },
 ];
 
 export function resolveLocalityCoords(customerName, idx) {
   const upper = (customerName || '').toUpperCase();
   const hit = MUMBAI_LOCALITIES.find((loc) => loc.match.some((kw) => upper.includes(kw)));
-  const base = hit || { area: 'Mumbai Western Suburbs', lat: 19.1136, lng: 72.8697 };
+  const base = hit || { area: 'Mumbai Western Suburbs', city: 'Mumbai', lat: 19.1136, lng: 72.8697 };
   const angle = ((idx * 137.5) % 360) * (Math.PI / 180);
   const radius = 0.0018 + (idx % 5) * 0.0007;
   return {
     area: base.area,
+    city: base.city || 'Mumbai',
     lat: Number((base.lat + Math.cos(angle) * radius).toFixed(5)),
     lng: Number((base.lng + Math.sin(angle) * radius).toFixed(5)),
   };
@@ -138,10 +159,10 @@ export function enrichReceivablesForUI(raw, { radiusMeters = 50 } = {}) {
       name: c.customer_name,
       company: meta.company_name || 'Bright Connections',
       tenantId: raw.tenant_id || 'tenant_bright_connection',
-      city: 'Mumbai',
+      city: loc.city || 'Mumbai',
       region: 'Maharashtra',
       area: loc.area,
-      address: `${c.customer_name}, ${loc.area}, Mumbai`,
+      address: `${c.customer_name}, ${loc.area}`,
       geofence: { lat: loc.lat, lng: loc.lng, radiusMeters },
       manager: 'Rajesh Menon (Field Agent - Mumbai Region)',
       owner: meta.group || 'ARUN CHALKE',
