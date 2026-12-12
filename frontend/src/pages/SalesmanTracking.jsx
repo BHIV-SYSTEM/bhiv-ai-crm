@@ -27,6 +27,9 @@ import {
   Save,
   Power,
   LocateFixed,
+  Plus,
+  Trash2,
+  Sparkles,
 } from 'lucide-react';
 import { MapContainer, TileLayer, Marker, Popup, Circle, useMap } from 'react-leaflet';
 import L from 'leaflet';
@@ -160,6 +163,18 @@ export const SalesmanTracking = () => {
     territoryLocation: { label: '', lat: '', lng: '', radiusKm: 5 },
   });
   const [savingArea, setSavingArea] = useState(false);
+
+  // Direct Test Shops generator state (No PDF required)
+  const [seedModalOpen, setSeedModalOpen] = useState(false);
+  const [seedForm, setSeedForm] = useState({
+    areaName: 'Goregaon West',
+    lat: '19.171800',
+    lng: '72.841300',
+    count: 5,
+    salesmanId: '',
+  });
+  const [seedingShops, setSeedingShops] = useState(false);
+  const [clearingTestShops, setClearingTestShops] = useState(false);
 
   const { permissionState, isSubscribed, enablePhoneNotifications } = usePushNotifications();
 
@@ -316,6 +331,47 @@ export const SalesmanTracking = () => {
       toast.error(err.response?.data?.message || 'Failed to update salesman area');
     } finally {
       setSavingArea(false);
+    }
+  };
+
+  const handleSeedNearbyShops = async (e) => {
+    e.preventDefault();
+    const numLat = Number(seedForm.lat);
+    const numLng = Number(seedForm.lng);
+    if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) {
+      toast.error('Please enter valid latitude and longitude coordinates.');
+      return;
+    }
+
+    try {
+      setSeedingShops(true);
+      const res = await salesmanAPI.adminSeedNearbyShops({
+        areaName: seedForm.areaName.trim() || 'Goregaon West',
+        lat: numLat,
+        lng: numLng,
+        count: Number(seedForm.count) || 5,
+        salesmanId: seedForm.salesmanId || undefined,
+      });
+      toast.success(res.data?.message || 'Test shops generated within 500m!');
+      setSeedModalOpen(false);
+      await loadData({ silent: true });
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to generate test shops');
+    } finally {
+      setSeedingShops(false);
+    }
+  };
+
+  const handleClearTestShops = async () => {
+    try {
+      setClearingTestShops(true);
+      const res = await salesmanAPI.adminClearTestShops();
+      toast.success(res.data?.message || 'Test shops removed');
+      await loadData({ silent: true });
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to remove test shops');
+    } finally {
+      setClearingTestShops(false);
     }
   };
 
@@ -1327,7 +1383,7 @@ export const SalesmanTracking = () => {
       {/* TAB 5: PDF SHOPS OVERVIEW */}
       {activeTab === 'shops' && (
         <Card className="overflow-hidden">
-          <CardHeader className="px-5 py-4 border-b border-border/60 flex flex-row items-center justify-between gap-2">
+          <CardHeader className="px-5 py-4 border-b border-border/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <CardTitle className="text-base font-semibold flex items-center gap-2">
                 <Store className="w-4 h-4 text-primary" />
@@ -1336,6 +1392,41 @@ export const SalesmanTracking = () => {
               <p className="text-xs text-muted-foreground mt-0.5">
                 Showing {paginatedShops.length} of {filteredShops.length} shops
               </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {shops.some((s) => s.isTestShop) && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleClearTestShops}
+                  disabled={clearingTestShops}
+                  className="text-xs gap-1.5 border-rose-500/30 text-rose-500 hover:bg-rose-500/10"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {clearingTestShops ? 'Clearing...' : 'Clear Test Shops'}
+                </Button>
+              )}
+              <Button
+                size="sm"
+                onClick={() => {
+                  const firstSmWithLive = salesmen.find(
+                    (sm) => sm.dutyStatus?.liveLocation?.lat && sm.dutyStatus?.liveLocation?.lng
+                  );
+                  if (firstSmWithLive) {
+                    setSeedForm((prev) => ({
+                      ...prev,
+                      lat: Number(firstSmWithLive.dutyStatus.liveLocation.lat).toFixed(6),
+                      lng: Number(firstSmWithLive.dutyStatus.liveLocation.lng).toFixed(6),
+                      salesmanId: prev.salesmanId || firstSmWithLive._id,
+                    }));
+                  }
+                  setSeedModalOpen(true);
+                }}
+                className="text-xs gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Generate Test Shops
+              </Button>
             </div>
           </CardHeader>
           <CardContent className="p-0">
@@ -1356,7 +1447,14 @@ export const SalesmanTracking = () => {
                   {paginatedShops.map((s) => (
                     <TableRow key={s.id} className="hover:bg-muted/20">
                       <TableCell className="pl-5">
-                        <p className="font-semibold text-sm">{s.name}</p>
+                        <div className="flex items-center gap-2">
+                          <p className="font-semibold text-sm">{s.name}</p>
+                          {s.isTestShop && (
+                            <Badge variant="info" className="text-[10px]">
+                              Test
+                            </Badge>
+                          )}
+                        </div>
                         <p className="font-mono text-[11px] text-muted-foreground">{s.code}</p>
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
@@ -1479,6 +1577,141 @@ export const SalesmanTracking = () => {
             className="w-full max-h-[75vh] object-contain rounded-xl"
           />
         )}
+      </Modal>
+
+      {/* Generate Nearby Test Shops Modal (Direct, No PDF Needed) */}
+      <Modal
+        isOpen={seedModalOpen}
+        onClose={() => !seedingShops && setSeedModalOpen(false)}
+        title="Generate Test Shops Near Coordinates"
+        description="Directly add realistic test shops within 90m–360m (inside 500m check-in radius) without uploading a PDF."
+        size="md"
+      >
+        <form onSubmit={handleSeedNearbyShops} className="space-y-4">
+          {salesmen.some((sm) => sm.dutyStatus?.liveLocation?.lat) && (
+            <div className="space-y-1.5">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Quick Fill from Salesman&apos;s Live GPS
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {salesmen
+                  .filter((sm) => sm.dutyStatus?.liveLocation?.lat)
+                  .map((sm) => (
+                    <button
+                      key={sm._id}
+                      type="button"
+                      onClick={() =>
+                        setSeedForm((prev) => ({
+                          ...prev,
+                          lat: Number(sm.dutyStatus.liveLocation.lat).toFixed(6),
+                          lng: Number(sm.dutyStatus.liveLocation.lng).toFixed(6),
+                          salesmanId: sm._id,
+                        }))
+                      }
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-400 text-[11px] font-semibold transition"
+                    >
+                      <LocateFixed className="w-3 h-3" />
+                      {sm.name} ({Number(sm.dutyStatus.liveLocation.lat).toFixed(4)},{' '}
+                      {Number(sm.dutyStatus.liveLocation.lng).toFixed(4)})
+                    </button>
+                  ))}
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-muted-foreground">Latitude</label>
+              <input
+                type="number"
+                step="any"
+                required
+                value={seedForm.lat}
+                onChange={(e) => setSeedForm((p) => ({ ...p, lat: e.target.value }))}
+                placeholder="e.g. 19.171800"
+                className="w-full h-9 px-3 text-xs rounded-lg border border-input bg-background font-mono focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-muted-foreground">Longitude</label>
+              <input
+                type="number"
+                step="any"
+                required
+                value={seedForm.lng}
+                onChange={(e) => setSeedForm((p) => ({ ...p, lng: e.target.value }))}
+                placeholder="e.g. 72.841300"
+                className="w-full h-9 px-3 text-xs rounded-lg border border-input bg-background font-mono focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-muted-foreground">Area Name</label>
+              <input
+                type="text"
+                required
+                value={seedForm.areaName}
+                onChange={(e) => setSeedForm((p) => ({ ...p, areaName: e.target.value }))}
+                placeholder="e.g. Goregaon West"
+                className="w-full h-9 px-3 text-xs rounded-lg border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-muted-foreground">
+                Number of Shops (1–15)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={15}
+                required
+                value={seedForm.count}
+                onChange={(e) => setSeedForm((p) => ({ ...p, count: e.target.value }))}
+                className="w-full h-9 px-3 text-xs rounded-lg border border-input bg-background font-mono focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+            </div>
+          </div>
+
+          {salesmen.length > 0 && (
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-muted-foreground">
+                Auto-Enable This Area for Salesman
+              </label>
+              <div className="relative">
+                <select
+                  value={seedForm.salesmanId}
+                  onChange={(e) => setSeedForm((p) => ({ ...p, salesmanId: e.target.value }))}
+                  className="w-full h-9 appearance-none pl-3 pr-8 text-xs rounded-lg border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring cursor-pointer"
+                >
+                  <option value="">All Salesmen (or keep current area restrictions)</option>
+                  {salesmen.map((sm) => (
+                    <option key={sm._id} value={sm._id}>
+                      {sm.name} — add &ldquo;{seedForm.areaName || 'area'}&rdquo; to territory
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="w-4 h-4 text-muted-foreground absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-border">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setSeedModalOpen(false)}
+              disabled={seedingShops}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={seedingShops} className="gap-1.5">
+              <Sparkles className="w-3.5 h-3.5" />
+              {seedingShops ? 'Creating...' : 'Create Shops Within 500m'}
+            </Button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

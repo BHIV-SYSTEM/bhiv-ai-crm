@@ -49,6 +49,8 @@ const MUMBAI_LOCALITIES = [
   { match: ['TALOJA'], area: 'Taloja, Navi Mumbai', city: 'Navi Mumbai', lat: 19.0715, lng: 73.1180 },
   { match: ['THANE'], area: 'Thane West', city: 'Thane', lat: 19.2183, lng: 72.9781 },
   // Mumbai Suburban localities
+  { match: ['GOREGAON', 'VASARI HILL', 'INORBIT'], area: 'Goregaon West', city: 'Mumbai', lat: 19.17180, lng: 72.84130 },
+  { match: ['MALAD'], area: 'Malad West', city: 'Mumbai', lat: 19.1864, lng: 72.8350 },
   { match: ['VILE PARLE', 'VILEPARLE', 'VILES PARLE'], area: 'Vile Parle', city: 'Mumbai', lat: 19.0990, lng: 72.8439 },
   { match: ['SANTACRUZ', 'SANTACRUZE'], area: 'Santacruz', city: 'Mumbai', lat: 19.0843, lng: 72.8380 },
   { match: ['KHAR'], area: 'Khar', city: 'Mumbai', lat: 19.0700, lng: 72.8338 },
@@ -148,6 +150,13 @@ export function enrichReceivablesForUI(raw, { radiusMeters = 50 } = {}) {
   const customers = raw.customers || [];
   const dealers = customers.map((c, idx) => {
     const loc = resolveLocalityCoords(c.customer_name, idx);
+    const hasExplicitCoords =
+      Number.isFinite(Number(c.geofence?.lat)) &&
+      Number.isFinite(Number(c.geofence?.lng));
+    const finalLat = hasExplicitCoords ? Number(c.geofence.lat) : loc.lat;
+    const finalLng = hasExplicitCoords ? Number(c.geofence.lng) : loc.lng;
+    const finalArea = (c.area && String(c.area).trim()) || loc.area;
+    const finalCity = (c.city && String(c.city).trim()) || loc.city || 'Mumbai';
     const entries = c.entries || [];
     const overdueAmount = entries
       .filter((e) => (e.overdue_by_days || 0) > 0 && (e.pending_amount || 0) > 0)
@@ -159,11 +168,12 @@ export function enrichReceivablesForUI(raw, { radiusMeters = 50 } = {}) {
       name: c.customer_name,
       company: meta.company_name || 'Bright Connections',
       tenantId: raw.tenant_id || 'tenant_bright_connection',
-      city: loc.city || 'Mumbai',
+      city: finalCity,
       region: 'Maharashtra',
-      area: loc.area,
-      address: `${c.customer_name}, ${loc.area}`,
-      geofence: { lat: loc.lat, lng: loc.lng, radiusMeters },
+      area: finalArea,
+      address: c.address || `${c.customer_name}, ${finalArea}`,
+      geofence: { lat: finalLat, lng: finalLng, radiusMeters },
+      isTestShop: Boolean(c.is_test_shop),
       manager: 'Rajesh Menon (Field Agent - Mumbai Region)',
       owner: meta.group || 'ARUN CHALKE',
       creditLimit: 500000,

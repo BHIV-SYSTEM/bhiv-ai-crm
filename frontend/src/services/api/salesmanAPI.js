@@ -47,6 +47,10 @@ export const salesmanAPI = {
   adminGetVisits: (params = {}) =>
     apiClient.get('/api/admin/salesman/visits', { params }),
   adminGetShops: () => apiClient.get('/api/admin/salesman/shops'),
+  adminSeedNearbyShops: (payload) =>
+    apiClient.post('/api/admin/salesman/shops/seed-nearby', payload),
+  adminClearTestShops: () =>
+    apiClient.delete('/api/admin/salesman/shops/test-shops'),
   adminUpdateSalesmanArea: (salesmanId, payload) =>
     apiClient.put(`/api/admin/salesman/${encodeURIComponent(salesmanId)}/area`, payload),
   adminUpdateOrderNoteStatus: (visitId, noteId, payload) =>

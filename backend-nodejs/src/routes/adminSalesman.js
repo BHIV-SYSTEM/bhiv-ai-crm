@@ -5,6 +5,11 @@ import { protect } from '../middleware/auth.js';
 import { isAdminOrManager } from '../middleware/authorize.js';
 import { USER_ROLES } from '../config/constants.js';
 import { getPdfShopsList } from '../services/salesmanService.js';
+import {
+  loadActiveReceivablesLedger,
+  saveActiveReceivablesLedger,
+  enrichReceivablesForUI,
+} from '../services/brightConnectionLedgerService.js';
 import { resolveRequestTenantId, canAccessTenantDoc } from '../utils/tenantScope.js';
 
 const router = express.Router();
@@ -321,6 +326,201 @@ router.put('/:salesmanId/area', async (req, res) => {
     return res.status(500).json({
       success: false,
       message: error.message || 'Failed to update salesman territory.',
+    });
+  }
+});
+
+const TEST_SHOP_PREFIXES = [
+  'Shree Ganesh Electronics',
+  'Apex Mobile Hub',
+  'Mahalaxmi Telecom & Appliances',
+  'Sagar Hardware & Electricals',
+  'Navrang Digital Mart',
+  'New Sai Enterprises',
+  'Metro Link Traders',
+  'Riddhi Siddhi Mobile NX',
+  'Shreeji Gift & General Store',
+  'Vardhaman Electric Corner',
+  'Nidhi Communication Center',
+  'Patel Super Electronics',
+  'Omkar Telecom Plaza',
+  'Ashapura Mobile Point',
+  'Bajarang Electricals & Co',
+];
+
+/**
+ * POST /api/admin/salesman/shops/seed-nearby
+ * Directly creates realistic test shops within ~90m–360m of given coordinates (no PDF needed).
+ */
+router.post('/shops/seed-nearby', async (req, res) => {
+  try {
+    const lat = Number(req.body?.lat);
+    const lng = Number(req.body?.lng);
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+      return res.status(400).json({
+        success: false,
+        message: 'Valid latitude and longitude coordinates are required.',
+      });
+    }
+
+    const areaName = String(req.body?.areaName || 'Goregaon West').trim().slice(0, 80) || 'Goregaon West';
+    const city = String(req.body?.city || 'Mumbai').trim().slice(0, 60) || 'Mumbai';
+    const count = Math.max(1, Math.min(15, Number(req.body?.count) || 5));
+    const salesmanId = req.body?.salesmanId ? String(req.body.salesmanId).trim() : '';
+
+    const tenantId = resolveRequestTenantId(req, { allowAllForSuperAdmin: false });
+    const raw = await loadActiveReceivablesLedger(tenantId, { allowEmptyForNewTenant: true });
+    const existingCustomers = Array.isArray(raw.customers) ? [...raw.customers] : [];
+
+    const nowIso = new Date().toISOString();
+    const stamp = Date.now().toString().slice(-4);
+    const cosLat = Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+    const createdShops = [];
+
+    for (let i = 0; i < count; i++) {
+      // Spread shops radially between ~90m and ~360m so all are within the 500m check-in geofence
+      const angle = ((i * (360 / count) + Math.random() * 25) * Math.PI) / 180;
+      const distMeters = 90 + ((i * 57) % 270) + Math.round(Math.random() * 35);
+      const shopLat = Number((lat + (distMeters / 111320) * Math.cos(angle)).toFixed(6));
+      const shopLng = Number((lng + (distMeters / (111320 * cosLat)) * Math.sin(angle)).toFixed(6));
+
+      const baseTitle = TEST_SHOP_PREFIXES[(existingCustomers.length + i) % TEST_SHOP_PREFIXES.length];
+      const custId = `TEST-SHP-${stamp}${String(i + 1).padStart(2, '0')}`;
+      const inv1Amt = Math.round((2500 + Math.random() * 14500) / 10) * 10;
+      const inv2Amt = Math.round((1200 + Math.random() * 9800) / 10) * 10;
+      const totalPending = inv1Amt + inv2Amt;
+      const areaUpper = areaName.split(',')[0].trim().toUpperCase();
+
+      const customerDoc = {
+        mdu_type: 'receivable_customer_ledger',
+        tenant_id: tenantId,
+        customer_id: custId,
+        customer_name: `${baseTitle} - ${areaUpper}`,
+        area: areaName,
+        city,
+        address: `${baseTitle}, ${areaName}, ${city}`,
+        geofence: { lat: shopLat, lng: shopLng },
+        is_test_shop: true,
+        group: raw.metadata?.group || 'FIELD TEST SHOPS',
+        total_pending_amount: totalPending,
+        invoice_count: 2,
+        max_overdue_days: 15 + i * 7,
+        entries: [
+          {
+            date: '05 Nov 26',
+            ref_no: `TST/${stamp}/${i + 1}A`,
+            pending_amount: inv1Amt,
+            due_on: '20 Nov 26',
+            overdue_by_days: 15 + i * 7,
+          },
+          {
+            date: '24 Nov 26',
+            ref_no: `TST/${stamp}/${i + 1}B`,
+            pending_amount: inv2Amt,
+            due_on: '04 Dec 26',
+            overdue_by_days: 8 + i * 3,
+          },
+        ],
+        canonical_version: '1.0',
+        transformed_at: nowIso,
+      };
+
+      existingCustomers.unshift(customerDoc);
+      createdShops.push(customerDoc);
+    }
+
+    const totalAmount = Number(
+      existingCustomers.reduce((sum, c) => sum + Number(c.total_pending_amount || 0), 0).toFixed(2)
+    );
+
+    const updatedCanonical = {
+      ...raw,
+      report_id: raw.report_id || `RCV-TEST-${stamp}`,
+      tenant_id: tenantId,
+      metadata: {
+        ...(raw.metadata || {}),
+        company_name: raw.metadata?.company_name || 'SETU Test Ledger',
+        source_file: raw.metadata?.source_file || 'Direct Test Shops',
+      },
+      total_customers: existingCustomers.length,
+      total_amount: totalAmount,
+      customers: existingCustomers,
+      transformed_at: nowIso,
+    };
+
+    await saveActiveReceivablesLedger(updatedCanonical, tenantId);
+
+    // Optionally ensure selected salesman has this area assigned so shops appear in their portal immediately
+    let assignedSalesmanName = null;
+    if (salesmanId) {
+      const sm = await User.findById(salesmanId);
+      if (sm && sm.role === USER_ROLES.SALESMAN && canAccessTenantDoc(req, sm, 'tenant_id')) {
+        const currentAreas = Array.isArray(sm.assignedAreas) ? sm.assignedAreas : [];
+        if (
+          currentAreas.length > 0 &&
+          !currentAreas.some((a) => a.toLowerCase() === areaName.toLowerCase())
+        ) {
+          sm.assignedAreas = [...currentAreas, areaName];
+          await sm.save();
+        }
+        assignedSalesmanName = sm.name;
+      }
+    }
+
+    const enriched = enrichReceivablesForUI(updatedCanonical);
+    return res.status(201).json({
+      success: true,
+      message: `Created ${createdShops.length} test shops near ${areaName} (${lat.toFixed(4)}, ${lng.toFixed(4)})${
+        assignedSalesmanName ? ` & enabled for ${assignedSalesmanName}` : ''
+      }.`,
+      createdCount: createdShops.length,
+      totalCustomers: enriched.total_customers,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to generate nearby test shops.',
+    });
+  }
+});
+
+/**
+ * DELETE /api/admin/salesman/shops/test-shops
+ * Removes all directly seeded test shops (preserving ingested PDF shops).
+ */
+router.delete('/shops/test-shops', async (req, res) => {
+  try {
+    const tenantId = resolveRequestTenantId(req, { allowAllForSuperAdmin: false });
+    const raw = await loadActiveReceivablesLedger(tenantId, { allowEmptyForNewTenant: true });
+    const allCustomers = Array.isArray(raw.customers) ? raw.customers : [];
+    const kept = allCustomers.filter((c) => !c.is_test_shop);
+    const removedCount = allCustomers.length - kept.length;
+
+    const totalAmount = Number(
+      kept.reduce((sum, c) => sum + Number(c.total_pending_amount || 0), 0).toFixed(2)
+    );
+
+    await saveActiveReceivablesLedger(
+      {
+        ...raw,
+        tenant_id: tenantId,
+        total_customers: kept.length,
+        total_amount: totalAmount,
+        customers: kept,
+        transformed_at: new Date().toISOString(),
+      },
+      tenantId
+    );
+
+    return res.json({
+      success: true,
+      message: `Removed ${removedCount} test shop${removedCount === 1 ? '' : 's'}.`,
+      removedCount,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to remove test shops.',
     });
   }
 });
