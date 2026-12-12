@@ -1408,20 +1408,7 @@ export const SalesmanTracking = () => {
               )}
               <Button
                 size="sm"
-                onClick={() => {
-                  const firstSmWithLive = salesmen.find(
-                    (sm) => sm.dutyStatus?.liveLocation?.lat && sm.dutyStatus?.liveLocation?.lng
-                  );
-                  if (firstSmWithLive) {
-                    setSeedForm((prev) => ({
-                      ...prev,
-                      lat: Number(firstSmWithLive.dutyStatus.liveLocation.lat).toFixed(6),
-                      lng: Number(firstSmWithLive.dutyStatus.liveLocation.lng).toFixed(6),
-                      salesmanId: prev.salesmanId || firstSmWithLive._id,
-                    }));
-                  }
-                  setSeedModalOpen(true);
-                }}
+                onClick={() => setSeedModalOpen(true)}
                 className="text-xs gap-1.5"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -1611,8 +1598,8 @@ export const SalesmanTracking = () => {
                       className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 text-sky-400 text-[11px] font-semibold transition"
                     >
                       <LocateFixed className="w-3 h-3" />
-                      {sm.name} ({Number(sm.dutyStatus.liveLocation.lat).toFixed(4)},{' '}
-                      {Number(sm.dutyStatus.liveLocation.lng).toFixed(4)})
+                      {sm.name} ({sm.email}) — {Number(sm.dutyStatus.liveLocation.lat).toFixed(4)},{' '}
+                      {Number(sm.dutyStatus.liveLocation.lng).toFixed(4)}
                     </button>
                   ))}
               </div>
