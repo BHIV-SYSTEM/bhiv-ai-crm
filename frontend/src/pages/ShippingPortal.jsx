@@ -22,6 +22,7 @@ import logisticsAPI from '@/services/api/logisticsAPI';
 import notificationAPI from '@/services/api/notificationAPI';
 import userAPI from '@/services/api/userAPI';
 import { useAuth } from '@/context/MongoAuthContext';
+import { useRealtimeEvent } from '@/services/realtimeClient';
 import Card, { CardContent, CardHeader, CardTitle } from '@/components/common/ui/Card';
 import MetricCard from '@/components/common/charts/MetricCard';
 import Badge from '@/components/common/ui/Badge';
@@ -171,6 +172,13 @@ export const ShippingPortal = () => {
   useEffect(() => {
     reload(false);
   }, [reload]);
+
+  useRealtimeEvent(
+    ['order:created', 'order:status_changed', 'order:allocated'],
+    useCallback(() => {
+      Promise.all([loadOrders(), loadShipments(), loadNotifications()]);
+    }, [loadOrders, loadShipments, loadNotifications])
+  );
 
   const dispatch = async (orderId) => {
     setWorking(orderId);

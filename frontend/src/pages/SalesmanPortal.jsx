@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   MapPin,
@@ -33,6 +33,7 @@ import {
   ChevronRight,
   ChevronDown,
   Bell,
+  MessageSquare,
 } from 'lucide-react';
 import { MapContainer, TileLayer, Marker, Popup, Circle, useMap } from 'react-leaflet';
 import L from 'leaflet';
@@ -48,6 +49,8 @@ import { salesmanAPI } from '../services/api/salesmanAPI';
 import { resolveApiAssetUrl } from '@/utils/constants';
 import { formatINR } from '@/utils/storeTransactionHelper';
 import deviceNotificationService from '../services/deviceNotificationService';
+import DealerThreadPanel from '../components/dealer/DealerThreadPanel';
+import { useRealtimeEvent } from '../services/realtimeClient';
 import {
   haversineMeters,
   acquireBestGpsFix,
@@ -145,7 +148,7 @@ function CenterShopButton({ lat, lng }) {
 
 const computeDistanceMeters = haversineMeters;
 
-const GEOFENCE_RADIUS_METERS = 500;
+const DEFAULT_GEOFENCE_RADIUS_METERS = 500;
 
 function formatDistance(meters) {
   if (meters === null || meters === undefined) return '—';
@@ -162,8 +165,18 @@ export const SalesmanPortal = () => {
   const [activeVisit, setActiveVisit] = useState(null);
   const [shopLedger, setShopLedger] = useState(null);
   const [myVisits, setMyVisits] = useState([]);
+  const [dailyReport, setDailyReport] = useState(null);
   const [assignedAreas, setAssignedAreas] = useState([]);
   const [territoryLocation, setTerritoryLocation] = useState(null);
+  const [defaultRadiusMeters, setDefaultRadiusMeters] = useState(DEFAULT_GEOFENCE_RADIUS_METERS);
+
+  const getShopRadius = useCallback(
+    (shop) => {
+      const r = Number(shop?.geofence?.radiusMeters);
+      return Number.isFinite(r) && r > 0 ? r : defaultRadiusMeters;
+    },
+    [defaultRadiusMeters]
+  );
 
   const [loading, setLoading] = useState(true);
   const [ledgerLoading, setLedgerLoading] = useState(false);
@@ -229,14 +242,21 @@ export const SalesmanPortal = () => {
   const fetchShopsAndVisits = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const [shopsRes, visitsRes] = await Promise.all([
+      const [shopsRes, visitsRes, dailyRes] = await Promise.all([
         salesmanAPI.getShops(),
         salesmanAPI.getMyVisits(),
+        salesmanAPI.getMyDailyReport().catch(() => null),
       ]);
       const loadedShops = shopsRes.data?.shops || [];
       setShops(loadedShops);
+      if (dailyRes?.data?.data?.report) {
+        setDailyReport(dailyRes.data.data.report);
+      }
       setAssignedAreas(shopsRes.data?.assignedAreas || []);
       setTerritoryLocation(shopsRes.data?.territoryLocation || null);
+      if (Number.isFinite(Number(shopsRes.data?.radiusMeters)) && Number(shopsRes.data?.radiusMeters) > 0) {
+        setDefaultRadiusMeters(Number(shopsRes.data.radiusMeters));
+      }
       if (!dutySyncedRef.current && typeof shopsRes.data?.dutyStatus?.isOnDuty === 'boolean') {
         setOnDuty(shopsRes.data.dutyStatus.isOnDuty);
         dutySyncedRef.current = true;
@@ -258,6 +278,22 @@ export const SalesmanPortal = () => {
   useEffect(() => {
     fetchShopsAndVisits();
   }, [fetchShopsAndVisits]);
+
+  useRealtimeEvent(
+    'daily_report:updated',
+    useCallback((evt) => {
+      if (evt?.report) {
+        setDailyReport(evt.report);
+      }
+    }, [])
+  );
+
+  useRealtimeEvent(
+    ['order:created', 'order:status_changed', 'order:allocated'],
+    useCallback(() => {
+      fetchShopsAndVisits(true);
+    }, [fetchShopsAndVisits])
+  );
 
   const syncLiveLocationToServer = useCallback((coords, accuracy = 10, force = false) => {
     if (!coords?.lat || !coords?.lng) return;
@@ -414,11 +450,11 @@ export const SalesmanPortal = () => {
         shopFilter === 'ALL'
           ? true
           : shopFilter === 'NEARBY'
-          ? s.distanceMeters !== null && s.distanceMeters <= GEOFENCE_RADIUS_METERS
+          ? s.distanceMeters !== null && s.distanceMeters <= getShopRadius(s)
           : s.checkedInToday;
       return matchesSearch && matchesTab;
     });
-  }, [shopsWithDistance, searchQuery, shopFilter]);
+  }, [shopsWithDistance, searchQuery, shopFilter, getShopRadius]);
 
   // Keep selectedShopId valid whenever filteredShops changes
   useEffect(() => {
@@ -432,15 +468,16 @@ export const SalesmanPortal = () => {
     return computeDistanceMeters(effectiveCoords, activeShop.geofence);
   }, [effectiveCoords, activeShop]);
 
+  const activeShopRadiusMeters = getShopRadius(activeShop);
   const isWithin500m =
-    distanceToActiveShop !== null && distanceToActiveShop <= GEOFENCE_RADIUS_METERS;
+    distanceToActiveShop !== null && distanceToActiveShop <= activeShopRadiusMeters;
 
   const isCheckedIn = Boolean(activeVisit?.visitId);
 
   const shopCounts = useMemo(() => {
     const total = shopsWithDistance.length;
     const nearby = shopsWithDistance.filter(
-      (s) => s.distanceMeters !== null && s.distanceMeters <= GEOFENCE_RADIUS_METERS
+      (s) => s.distanceMeters !== null && s.distanceMeters <= getShopRadius(s)
     ).length;
     const checkedIn = shopsWithDistance.filter((s) => s.checkedInToday).length;
     const collectedToday = myVisits.reduce(
@@ -449,7 +486,7 @@ export const SalesmanPortal = () => {
       0
     );
     return { total, nearby, checkedIn, collectedToday };
-  }, [shopsWithDistance, myVisits]);
+  }, [shopsWithDistance, myVisits, getShopRadius]);
 
   const gpsSignal = useMemo(
     () => classifyGpsSignal(gpsAccuracy, hasRealGpsFix),
@@ -479,7 +516,7 @@ export const SalesmanPortal = () => {
         ? computeDistanceMeters(best, activeShop.geofence)
         : null;
 
-      if (dist !== null && dist <= GEOFENCE_RADIUS_METERS) {
+      if (dist !== null && dist <= activeShopRadiusMeters) {
         setGpsVerifyError('');
         toast.success(
           `Exact GPS verified (±${best.accuracyMeters}m accuracy • ${dist}m from shop)!`
@@ -487,7 +524,7 @@ export const SalesmanPortal = () => {
       } else if (dist !== null) {
         const msg = `GPS locked (±${best.accuracyMeters}m, ${best.sampleCount} sample${
           best.sampleCount > 1 ? 's' : ''
-        }): ${formatDistance(dist)} from ${activeShop.name}. Move within 500m and tap Reverify GPS.`;
+        }): ${formatDistance(dist)} from ${activeShop.name}. Move within ${activeShopRadiusMeters}m and tap Reverify GPS.`;
         setGpsVerifyError(msg);
         toast.error(msg);
       } else {
@@ -525,7 +562,7 @@ export const SalesmanPortal = () => {
               (s) =>
                 s.shopId !== activeShop.shopId &&
                 s.distanceMeters !== null &&
-                s.distanceMeters <= GEOFENCE_RADIUS_METERS
+                s.distanceMeters <= getShopRadius(s)
             )
             .sort((a, b) => (a.distanceMeters ?? 0) - (b.distanceMeters ?? 0))
             .map((s) => ({
@@ -560,11 +597,11 @@ export const SalesmanPortal = () => {
           .join(', ');
         const extra = nearbyList.length > 3 ? ` (+${nearbyList.length - 3} more)` : '';
         deviceNotificationService.sendNotification(
-          `${nearbyList.length} Shop${nearbyList.length > 1 ? 's' : ''} Within 500m Radius`,
+          `${nearbyList.length} Shop${nearbyList.length > 1 ? 's' : ''} Within ${activeShopRadiusMeters}m Radius`,
           {
             body: `Near ${activeShop.name}: ${preview}${extra}`,
             url: '/salesman',
-            tag: `nearby-500m-${activeShop.shopId}`,
+            tag: `nearby-${activeShop.shopId}`,
           }
         );
       }
@@ -746,10 +783,10 @@ export const SalesmanPortal = () => {
         <CardTitle className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
           <Compass className="w-4 h-4 text-blue-500" />
           {assignedAreas.length > 0
-            ? `${assignedAreas.join(', ')} Shops & 500m Geofence`
+            ? `${assignedAreas.join(', ')} Shops & ${activeShopRadiusMeters}m Geofence`
             : territoryLocation?.label
-              ? `${territoryLocation.label} Shops & 500m Geofence`
-              : 'Shops Map & 500m Geofence'}
+              ? `${territoryLocation.label} Shops & ${activeShopRadiusMeters}m Geofence`
+              : `Shops Map & ${activeShopRadiusMeters}m Geofence`}
         </CardTitle>
         <div className="flex items-center gap-1.5 flex-wrap">
           <span
@@ -814,7 +851,7 @@ export const SalesmanPortal = () => {
 
               <Circle
                 center={[activeShop.geofence.lat, activeShop.geofence.lng]}
-                radius={GEOFENCE_RADIUS_METERS}
+                radius={activeShopRadiusMeters}
                 pathOptions={{
                   color: isWithin500m ? '#10b981' : '#f59e0b',
                   fillColor: isWithin500m ? '#10b981' : '#f59e0b',
@@ -1262,11 +1299,12 @@ export const SalesmanPortal = () => {
           </CardTitle>
         </div>
 
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
           {[
             { id: 'photo', label: 'Photo', icon: Camera },
             { id: 'payment', label: 'Payment', icon: IndianRupee },
             { id: 'order', label: 'Order / Notes', icon: FileText },
+            { id: 'thread', label: 'Conversation', icon: MessageSquare },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = actionTab === tab.id;
@@ -1290,7 +1328,13 @@ export const SalesmanPortal = () => {
       </CardHeader>
 
       <CardContent className="p-4">
-        {!isCheckedIn ? (
+        {actionTab === 'thread' ? (
+          <DealerThreadPanel
+            dealerId={activeShop?.dealerId}
+            dealerName={activeShop?.name}
+            visitId={activeVisit?.visitId || ''}
+          />
+        ) : !isCheckedIn ? (
           <div className="py-8 text-center space-y-2">
             <AlertTriangle className="w-8 h-8 text-amber-500 mx-auto" />
             <p className="text-sm font-semibold">Check in at {activeShop.name} first</p>
@@ -1736,7 +1780,7 @@ export const SalesmanPortal = () => {
                 </h1>
                 {!isPhoneFrame && (
                   <Badge variant="success" className="text-[10px] whitespace-nowrap">
-                    500m Geofence
+                    {activeShopRadiusMeters}m Geofence ({activeShop?.geofence?.appliedLevel || 'DEFAULT'} v{activeShop?.geofence?.configVersion || 1})
                   </Badge>
                 )}
                 {(assignedAreas.length > 0 || territoryLocation?.label) && (
@@ -1808,7 +1852,49 @@ export const SalesmanPortal = () => {
           </div>
         </header>
 
-        {/* 2. KPI Summary Cards (Desktop mode) */}
+        {/* Live My Day Report Bar (Desktop & Mobile/Phone Frame) */}
+        {dailyReport && (
+          <div
+            className={`bg-card border border-border/80 rounded-2xl shadow-card ${
+              isPhoneFrame
+                ? 'p-3 space-y-2'
+                : 'p-3.5 flex flex-wrap items-center justify-between gap-3'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Badge variant="info" className="text-[10px]">Live My Day Report</Badge>
+                <span className="text-[11px] font-mono text-muted-foreground">{dailyReport.dateKey}</span>
+              </div>
+              {isPhoneFrame && (
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" title="Live sync" />
+              )}
+            </div>
+            <div
+              className={
+                isPhoneFrame
+                  ? 'grid grid-cols-2 gap-1.5 text-[11px]'
+                  : 'flex flex-wrap items-center gap-4 text-xs'
+              }
+            >
+              <div className={isPhoneFrame ? 'px-2 py-1.5 rounded-lg bg-muted/30 border border-border/50' : ''}>
+                Visits: <strong>{dailyReport.visitsCount}</strong>
+              </div>
+              <div className={isPhoneFrame ? 'px-2 py-1.5 rounded-lg bg-muted/30 border border-border/50' : ''}>
+                Valid Check-Ins: <strong>{dailyReport.validCheckIns}</strong>
+              </div>
+              <div className={isPhoneFrame ? 'px-2 py-1.5 rounded-lg bg-muted/30 border border-border/50' : ''}>
+                Payments: <strong className="text-emerald-500">{formatINR(dailyReport.paymentsTotal)}</strong>{' '}
+                <span className="text-muted-foreground">({dailyReport.paymentsCollectedCount})</span>
+              </div>
+              <div className={isPhoneFrame ? 'px-2 py-1.5 rounded-lg bg-muted/30 border border-border/50' : ''}>
+                Orders: <strong className="text-blue-500">{dailyReport.ordersCount}</strong>{' '}
+                <span className="text-muted-foreground">({formatINR(dailyReport.ordersValue)})</span>
+              </div>
+            </div>
+          </div>
+        )}
+
         {!isPhoneFrame && (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             {[
@@ -1822,7 +1908,7 @@ export const SalesmanPortal = () => {
               },
               {
                 id: 'NEARBY',
-                label: 'Within 500m',
+                label: `Within ${defaultRadiusMeters}m`,
                 value: shopCounts.nearby,
                 sub: 'Ready for check-in',
                 icon: Navigation,
@@ -1937,7 +2023,7 @@ export const SalesmanPortal = () => {
             <div className="flex flex-wrap items-center gap-1.5">
               {[
                 { id: 'ALL', label: `All (${shopCounts.total})` },
-                { id: 'NEARBY', label: `Within 500m (${shopCounts.nearby})` },
+                { id: 'NEARBY', label: `Within ${defaultRadiusMeters}m (${shopCounts.nearby})` },
                 { id: 'CHECKED_IN', label: `Checked In (${shopCounts.checkedIn})` },
               ].map((tab) => {
                 const active = shopFilter === tab.id;
@@ -1982,7 +2068,7 @@ export const SalesmanPortal = () => {
               filteredShops.map((s) => {
                 const isSelected = activeShop?.shopId === s.shopId;
                 const near =
-                  s.distanceMeters !== null && s.distanceMeters <= GEOFENCE_RADIUS_METERS;
+                  s.distanceMeters !== null && s.distanceMeters <= getShopRadius(s);
                 const due = Number(s.outstandingAmount ?? 0);
 
                 return (
@@ -2057,13 +2143,13 @@ export const SalesmanPortal = () => {
                   <div className="min-w-0">
                     <h3 className="text-xs sm:text-sm font-heading font-bold text-foreground">
                       {nearby500mAlert.shops.length > 0
-                        ? `${nearby500mAlert.shops.length} Nearby Shop${nearby500mAlert.shops.length > 1 ? 's' : ''} Within 500m Radius`
-                        : '500m Radius Nearby Shops Check'}
+                        ? `${nearby500mAlert.shops.length} Nearby Shop${nearby500mAlert.shops.length > 1 ? 's' : ''} Within ${activeShopRadiusMeters}m Radius`
+                        : `${activeShopRadiusMeters}m Radius Nearby Shops Check`}
                     </h3>
                     <p className="text-[11px] text-muted-foreground mt-0.5">
                       {nearby500mAlert.shops.length > 0
                         ? `Other assigned shops & outstandings near ${nearby500mAlert.shopName}:`
-                        : `No other assigned dealer shops found within 500m of ${nearby500mAlert.shopName}.`}
+                        : `No other assigned dealer shops found within ${activeShopRadiusMeters}m of ${nearby500mAlert.shopName}.`}
                     </p>
                   </div>
                 </div>

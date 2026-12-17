@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { Fragment, useState, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import {
   MapPin,
@@ -30,6 +30,9 @@ import {
   Plus,
   Trash2,
   Sparkles,
+  ShieldCheck,
+  History,
+  ArrowRight,
 } from 'lucide-react';
 import { MapContainer, TileLayer, Marker, Popup, Circle, useMap } from 'react-leaflet';
 import L from 'leaflet';
@@ -51,7 +54,9 @@ import {
 } from '@/components/common/ui/Table';
 import SalesmanTerritoryPicker from '@/components/salesman/SalesmanTerritoryPicker';
 import { salesmanAPI } from '@/services/api/salesmanAPI';
+import dealerAPI from '@/services/api/dealerAPI';
 import notificationAPI from '@/services/api/notificationAPI';
+import { useRealtimeEvent } from '@/services/realtimeClient';
 import { usePushNotifications } from '@/hooks/usePushNotifications';
 import { resolveApiAssetUrl } from '@/utils/constants';
 import { formatINR } from '@/utils/storeTransactionHelper';
@@ -175,6 +180,24 @@ export const SalesmanTracking = () => {
   });
   const [seedingShops, setSeedingShops] = useState(false);
   const [clearingTestShops, setClearingTestShops] = useState(false);
+  const [dailyReports, setDailyReports] = useState([]);
+  const [geofenceSettings, setGeofenceSettings] = useState({
+    configVersion: 1,
+    companyDefaultRadiusMeters: 500,
+    companyMaxRadiusMeters: null,
+    companyMinRadiusMeters: null,
+    salesmen: [],
+    dealers: [],
+    auditLogs: [],
+  });
+  const [companyRadiusDraft, setCompanyRadiusDraft] = useState('500');
+  const [companyMaxRadiusDraft, setCompanyMaxRadiusDraft] = useState('');
+  const [companyMinRadiusDraft, setCompanyMinRadiusDraft] = useState('');
+  const [salesmanRadiusDrafts, setSalesmanRadiusDrafts] = useState({});
+  const [dealerRadiusDrafts, setDealerRadiusDrafts] = useState({});
+  const [geoSalesmanQuery, setGeoSalesmanQuery] = useState('');
+  const [geoDealerQuery, setGeoDealerQuery] = useState('');
+  const [geoAuditFilter, setGeoAuditFilter] = useState('ALL');
 
   const { permissionState, isSubscribed, enablePhoneNotifications } = usePushNotifications();
 
@@ -184,7 +207,7 @@ export const SalesmanTracking = () => {
       else if (!silent) setLoading(true);
 
       try {
-        const [summaryRes, visitsRes, shopsRes] = await Promise.all([
+        const [summaryRes, visitsRes, shopsRes, dailyRes, geoRes] = await Promise.all([
           salesmanAPI.adminGetSummary(),
           salesmanAPI.adminGetVisits({
             salesmanId: salesmanFilter || undefined,
@@ -192,12 +215,28 @@ export const SalesmanTracking = () => {
             search: searchQuery || undefined,
           }),
           salesmanAPI.adminGetShops(),
+          salesmanAPI.adminGetDailyReports(dateFilter || undefined).catch(() => null),
+          salesmanAPI.adminGetGeofenceSettings().catch(() => null),
         ]);
 
         setSummary(summaryRes.data?.summary || {});
         setSalesmen(summaryRes.data?.salesmen || []);
         setVisits(visitsRes.data?.visits || []);
         setShops(shopsRes.data?.shops || []);
+        if (dailyRes?.data?.data?.reports) {
+          setDailyReports(dailyRes.data.data.reports);
+        }
+        if (geoRes?.data?.data) {
+          const g = geoRes.data.data;
+          setGeofenceSettings(g);
+          setCompanyRadiusDraft(String(g.companyDefaultRadiusMeters || 500));
+          setCompanyMaxRadiusDraft(
+            g.companyMaxRadiusMeters != null ? String(g.companyMaxRadiusMeters) : ''
+          );
+          setCompanyMinRadiusDraft(
+            g.companyMinRadiusMeters != null ? String(g.companyMinRadiusMeters) : ''
+          );
+        }
 
         if (manual) {
           toast.success('Field tracking data refreshed');
@@ -219,6 +258,60 @@ export const SalesmanTracking = () => {
     const interval = setInterval(() => loadData({ silent: true }), 20000);
     return () => clearInterval(interval);
   }, [loadData]);
+
+  useRealtimeEvent(
+    'daily_report:updated',
+    useCallback((evt) => {
+      const updated = evt?.report;
+      if (!updated) return;
+      setDailyReports((prev) => {
+        const sid = String(updated.salesmanId?._id || updated.salesmanId);
+        const idx = prev.findIndex((r) => String(r.salesmanId?._id || r.salesmanId) === sid);
+        if (idx === -1) return [updated, ...prev];
+        const copy = [...prev];
+        copy[idx] = updated;
+        return copy;
+      });
+    }, [])
+  );
+
+  const handleSaveCompanyRadius = async () => {
+    try {
+      const res = await salesmanAPI.adminUpdateCompanyGeofence({
+        defaultCheckInRadiusMeters: Number(companyRadiusDraft),
+        maxCheckInRadiusMeters:
+          companyMaxRadiusDraft.trim() === '' ? null : Number(companyMaxRadiusDraft),
+        minCheckInRadiusMeters:
+          companyMinRadiusDraft.trim() === '' ? null : Number(companyMinRadiusDraft),
+      });
+      toast.success(res.data?.message || 'Company GPS policy updated');
+      loadData({ silent: true });
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to update company GPS policy');
+    }
+  };
+
+  const handleSaveSalesmanRadius = async (salesmanId, rawVal) => {
+    try {
+      const val = rawVal === '' || rawVal == null ? null : Number(rawVal);
+      const res = await salesmanAPI.adminUpdateSalesmanGeofence(salesmanId, val);
+      toast.success(res.data?.message || 'Salesman radius updated');
+      loadData({ silent: true });
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to update salesman radius');
+    }
+  };
+
+  const handleSaveDealerRadius = async (dealerId, rawVal) => {
+    try {
+      const val = rawVal === '' || rawVal == null ? null : Number(rawVal);
+      const res = await dealerAPI.updateGeofence(dealerId, val);
+      toast.success(res.data?.message || 'Dealer radius updated');
+      loadData({ silent: true });
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to update dealer radius');
+    }
+  };
 
   useEffect(() => {
     setShopsPage(1);
@@ -432,11 +525,13 @@ export const SalesmanTracking = () => {
   const hasActiveFilters = Boolean(searchQuery || salesmanFilter || dateFilter);
 
   const tabs = [
-    { id: 'visits', label: `Check-Ins & Photos (${visits.length})`, icon: MapPin },
+    { id: 'visits', label: `Check-Ins (${visits.length})`, icon: MapPin },
     { id: 'payments', label: `Payments (${allPayments.length})`, icon: IndianRupee },
     { id: 'orders', label: `Order Notes (${allOrderNotes.length})`, icon: FileText },
-    { id: 'team', label: `Salesmen & Areas (${salesmen.length})`, icon: Users },
+    { id: 'daily-reports', label: `Daily Reports (${dailyReports.length})`, icon: Activity },
+    { id: 'team', label: `Salesmen (${salesmen.length})`, icon: Users },
     { id: 'shops', label: `PDF Shops (${shops.length})`, icon: Store },
+    { id: 'geofence-settings', label: 'GPS Radius Settings', icon: LocateFixed },
   ];
 
   return (
@@ -449,7 +544,7 @@ export const SalesmanTracking = () => {
               Salesman Field Tracking
             </h1>
             <Badge variant="success" className="text-[11px] font-semibold">
-              500m Geofence Live
+              {geofenceSettings.companyDefaultRadiusMeters || 500}m Default Geofence
             </Badge>
             <Badge variant="info" className="text-[11px] font-semibold">
               {summary.onDutyCount ?? salesmen.filter((s) => s.dutyStatus?.isOnDuty !== false).length} On Duty •{' '}
@@ -505,9 +600,9 @@ export const SalesmanTracking = () => {
         </div>
       </div>
 
-      {/* Unified Tab Bar */}
-      <div className="border-b border-border overflow-x-auto">
-        <div className="flex items-center gap-1 min-w-max">
+      {/* Unified Tab Bar — Wrap-safe, zero horizontal scrollbar */}
+      <div className="border-b border-border">
+        <div className="flex flex-wrap items-center gap-1">
           {tabs.map((t) => {
             const Icon = t.icon;
             const isActive = activeTab === t.id;
@@ -517,13 +612,13 @@ export const SalesmanTracking = () => {
                 type="button"
                 onClick={() => setActiveTab(t.id)}
                 className={cn(
-                  'flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors whitespace-nowrap',
+                  'flex items-center gap-1.5 px-3 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap',
                   isActive
                     ? 'border-primary text-primary'
                     : 'border-transparent text-muted-foreground hover:text-foreground hover:border-border'
                 )}
               >
-                <Icon className="w-4 h-4" />
+                <Icon className="w-3.5 h-3.5 shrink-0" />
                 {t.label}
               </button>
             );
@@ -812,7 +907,7 @@ export const SalesmanTracking = () => {
                   const accMeters = Number(pinLoc.accuracyMeters || 0);
 
                   return (
-                    <React.Fragment key={`live-sm-${sm._id}`}>
+                    <Fragment key={`live-sm-${sm._id}`}>
                       {isOnDuty && accMeters > 0 && accMeters <= 2000 && (
                         <Circle
                           center={[Number(pinLoc.lat), Number(pinLoc.lng)]}
@@ -865,7 +960,7 @@ export const SalesmanTracking = () => {
                           </div>
                         </Popup>
                       </Marker>
-                    </React.Fragment>
+                    </Fragment>
                   );
                 })}
 
@@ -1107,62 +1202,62 @@ export const SalesmanTracking = () => {
 
       {/* TAB 2: PAYMENTS */}
       {activeTab === 'payments' && (
-        <Card className="overflow-hidden">
-          <CardHeader className="px-5 py-4 border-b border-border/60">
+        <Card className="!p-0 overflow-hidden">
+          <CardHeader className="px-5 py-3.5 border-b border-border/60 !mb-0 !pb-3.5">
             <CardTitle className="text-base font-semibold">
               Payments Recorded by Salesmen ({allPayments.length})
             </CardTitle>
           </CardHeader>
-          <CardContent className="p-0">
+          <CardContent className="!p-0">
             {allPayments.length === 0 ? (
               <div className="py-12 text-center space-y-2">
                 <IndianRupee className="w-8 h-8 text-muted-foreground mx-auto opacity-60" />
                 <p className="text-sm font-medium text-foreground">No payments recorded yet</p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow className="bg-muted/30">
-                      <TableHead className="pl-5 whitespace-nowrap">Date &amp; Time</TableHead>
-                      <TableHead>Salesman</TableHead>
-                      <TableHead>Shop</TableHead>
-                      <TableHead>Mode / Ref</TableHead>
-                      <TableHead>Invoice / Note</TableHead>
-                      <TableHead className="text-right pr-5">Amount</TableHead>
+              <Table className="table-fixed w-full">
+                <TableHeader>
+                  <TableRow className="bg-muted/30">
+                    <TableHead className="pl-5 w-[16%]">Date &amp; Time</TableHead>
+                    <TableHead className="w-[16%]">Salesman</TableHead>
+                    <TableHead className="w-[24%]">Shop</TableHead>
+                    <TableHead className="w-[16%]">Mode / Ref</TableHead>
+                    <TableHead className="w-[16%]">Invoice / Note</TableHead>
+                    <TableHead className="text-right pr-5 w-[12%]">Amount</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {allPayments.map((p) => (
+                    <TableRow key={p.paymentId}>
+                      <TableCell className="pl-5 text-xs truncate">
+                        {formatDateTime(p.recordedAt)}
+                      </TableCell>
+                      <TableCell className="font-semibold text-xs truncate" title={p.salesmanName}>
+                        {p.salesmanName}
+                      </TableCell>
+                      <TableCell>
+                        <p className="font-semibold text-xs truncate" title={p.shopName}>{p.shopName}</p>
+                        <p className="text-[11px] text-muted-foreground truncate">{p.shopArea}</p>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="info">{p.mode}</Badge>
+                        {p.referenceId && (
+                          <p className="font-mono text-[10px] text-muted-foreground mt-0.5 truncate" title={p.referenceId}>
+                            {p.referenceId}
+                          </p>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground truncate" title={p.note || p.invoiceRef || ''}>
+                        {p.invoiceRef && <span className="font-mono">{p.invoiceRef} • </span>}
+                        {p.note || '—'}
+                      </TableCell>
+                      <TableCell className="pr-5 text-right font-bold text-xs text-emerald-500 whitespace-nowrap">
+                        {formatINR(p.amount)}
+                      </TableCell>
                     </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {allPayments.map((p) => (
-                      <TableRow key={p.paymentId}>
-                        <TableCell className="pl-5 text-xs whitespace-nowrap">
-                          {formatDateTime(p.recordedAt)}
-                        </TableCell>
-                        <TableCell className="font-semibold text-sm">{p.salesmanName}</TableCell>
-                        <TableCell>
-                          <p className="font-semibold text-sm">{p.shopName}</p>
-                          <p className="text-xs text-muted-foreground">{p.shopArea}</p>
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="info">{p.mode}</Badge>
-                          {p.referenceId && (
-                            <p className="font-mono text-[11px] text-muted-foreground mt-1">
-                              {p.referenceId}
-                            </p>
-                          )}
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          {p.invoiceRef && <span className="font-mono">{p.invoiceRef} • </span>}
-                          {p.note || '—'}
-                        </TableCell>
-                        <TableCell className="pr-5 text-right font-bold text-emerald-500 whitespace-nowrap">
-                          {formatINR(p.amount)}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
+                  ))}
+                </TableBody>
+              </Table>
             )}
           </CardContent>
         </Card>
@@ -1416,75 +1511,73 @@ export const SalesmanTracking = () => {
               </Button>
             </div>
           </CardHeader>
-          <CardContent className="p-0">
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow className="bg-muted/30">
-                    <TableHead className="pl-5">Shop</TableHead>
-                    <TableHead>Area</TableHead>
-                    <TableHead className="text-center">Visits</TableHead>
-                    <TableHead>Last Visited By</TableHead>
-                    <TableHead className="text-right whitespace-nowrap">PDF Outstanding</TableHead>
-                    <TableHead className="text-right">Collected</TableHead>
-                    <TableHead className="text-right pr-5 whitespace-nowrap">Live Outstanding</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {paginatedShops.map((s) => (
-                    <TableRow key={s.id} className="hover:bg-muted/20">
-                      <TableCell className="pl-5">
-                        <div className="flex items-center gap-2">
-                          <p className="font-semibold text-sm">{s.name}</p>
-                          {s.isTestShop && (
-                            <Badge variant="info" className="text-[10px]">
-                              Test
-                            </Badge>
-                          )}
-                        </div>
-                        <p className="font-mono text-[11px] text-muted-foreground">{s.code}</p>
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
-                        {s.area}
-                      </TableCell>
-                      <TableCell className="text-center">
-                        <Badge variant={s.visitCount > 0 ? 'info' : 'secondary'}>
-                          {s.visitCount}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-xs">
-                        {s.lastVisitedBy ? (
-                          <div>
-                            <p className="font-medium">{s.lastVisitedBy}</p>
-                            <p className="text-[11px] text-muted-foreground">
-                              {formatDateTime(s.lastVisitAt)}
-                            </p>
-                          </div>
-                        ) : (
-                          <span className="text-muted-foreground">—</span>
+          <CardContent className="!p-0">
+            <Table className="table-fixed w-full">
+              <TableHeader>
+                <TableRow className="bg-muted/30">
+                  <TableHead className="pl-5 w-[26%]">Shop</TableHead>
+                  <TableHead className="w-[14%]">Area</TableHead>
+                  <TableHead className="text-center w-[9%]">Visits</TableHead>
+                  <TableHead className="w-[18%]">Last Visited By</TableHead>
+                  <TableHead className="text-right w-[11%]">PDF Due</TableHead>
+                  <TableHead className="text-right w-[10%]">Collected</TableHead>
+                  <TableHead className="text-right pr-5 w-[12%]">Live Due</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {paginatedShops.map((s) => (
+                  <TableRow key={s.id} className="hover:bg-muted/20">
+                    <TableCell className="pl-5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <p className="font-semibold text-xs truncate" title={s.name}>{s.name}</p>
+                        {s.isTestShop && (
+                          <Badge variant="info" className="text-[10px] shrink-0">
+                            Test
+                          </Badge>
                         )}
-                      </TableCell>
-                      <TableCell className="text-right text-xs whitespace-nowrap">
-                        {formatINR(s.outstanding)}
-                      </TableCell>
-                      <TableCell className="text-right text-xs text-emerald-500 font-semibold whitespace-nowrap">
-                        {formatINR(s.totalCollected)}
-                      </TableCell>
-                      <TableCell className="pr-5 text-right text-sm font-bold text-rose-500 whitespace-nowrap">
-                        {formatINR(s.liveOutstanding)}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {paginatedShops.length === 0 && (
-                    <TableRow>
-                      <TableCell colSpan={7} className="text-center py-10 text-sm text-muted-foreground">
-                        No shops match your search.
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
-            </div>
+                      </div>
+                      <p className="font-mono text-[10px] text-muted-foreground truncate">{s.code}</p>
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground truncate" title={s.area}>
+                      {s.area}
+                    </TableCell>
+                    <TableCell className="text-center">
+                      <Badge variant={s.visitCount > 0 ? 'info' : 'secondary'}>
+                        {s.visitCount}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      {s.lastVisitedBy ? (
+                        <div className="min-w-0">
+                          <p className="font-medium truncate">{s.lastVisitedBy}</p>
+                          <p className="text-[10px] text-muted-foreground truncate">
+                            {formatDateTime(s.lastVisitAt)}
+                          </p>
+                        </div>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right text-xs whitespace-nowrap">
+                      {formatINR(s.outstanding)}
+                    </TableCell>
+                    <TableCell className="text-right text-xs text-emerald-500 font-semibold whitespace-nowrap">
+                      {formatINR(s.totalCollected)}
+                    </TableCell>
+                    <TableCell className="pr-5 text-right text-xs font-bold text-rose-500 whitespace-nowrap">
+                      {formatINR(s.liveOutstanding)}
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {paginatedShops.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={7} className="text-center py-10 text-sm text-muted-foreground">
+                      No shops match your search.
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
 
             {filteredShops.length > 0 && (
               <div className="px-5 py-3.5 border-t border-border/60 flex items-center justify-between text-xs text-muted-foreground">
@@ -1700,6 +1793,452 @@ export const SalesmanTracking = () => {
           </div>
         </form>
       </Modal>
+
+      {/* TAB: LIVE DAILY SALESMAN REPORTS */}
+      {activeTab === 'daily-reports' && (
+        <Card className="!p-0 overflow-hidden">
+          <CardHeader className="px-5 py-3.5 border-b border-border/60 !mb-0 !pb-3.5 flex flex-row items-center justify-between gap-2">
+            <CardTitle className="text-base flex items-center gap-2">
+              <Activity className="w-4 h-4 text-emerald-500" />
+              Automated Daily Salesman Reports ({dailyReports.length})
+            </CardTitle>
+            <Badge variant="success" className="text-[10px]">Live Socket.IO Sync</Badge>
+          </CardHeader>
+          <CardContent className="!p-0">
+            <Table className="table-fixed w-full">
+              <TableHeader>
+                <TableRow className="bg-muted/30">
+                  <TableHead className="pl-5 w-[22%]">Salesman &amp; Date</TableHead>
+                  <TableHead className="w-[16%]">Visits &amp; Check-Ins</TableHead>
+                  <TableHead className="w-[18%]">Payments Collected</TableHead>
+                  <TableHead className="w-[22%]">Mode Split</TableHead>
+                  <TableHead className="w-[10%] text-center">Orders</TableHead>
+                  <TableHead className="pr-5 w-[12%] text-right">Orders Value</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {dailyReports.map((rep) => (
+                  <TableRow key={rep._id || rep.salesmanId?._id || rep.salesmanId} className="hover:bg-muted/20">
+                    <TableCell className="pl-5">
+                      <p className="font-semibold text-xs truncate" title={rep.salesmanId?.name || 'Salesman'}>
+                        {rep.salesmanId?.name || 'Salesman'}
+                      </p>
+                      <p className="text-[11px] text-muted-foreground font-mono">{rep.dateKey}</p>
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      <span className="font-semibold">{rep.visitsCount}</span> visits ·{' '}
+                      <span className="text-emerald-500 font-semibold">{rep.validCheckIns}</span> valid
+                    </TableCell>
+                    <TableCell className="text-xs font-semibold text-emerald-500 whitespace-nowrap">
+                      {formatINR(rep.paymentsTotal)} ({rep.paymentsCollectedCount})
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground truncate">
+                      UPI {formatINR(rep.paymentModeBreakdown?.UPI || 0)} · Cash {formatINR(rep.paymentModeBreakdown?.CASH || 0)}
+                    </TableCell>
+                    <TableCell className="text-xs font-semibold text-center">{rep.ordersCount}</TableCell>
+                    <TableCell className="pr-5 text-xs font-bold text-right whitespace-nowrap">
+                      {formatINR(rep.ordersValue)}
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {dailyReports.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={6} className="text-center py-8 text-xs text-muted-foreground">
+                      No salesman activity recorded for this date yet.
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* TAB: CONFIGURABLE GPS RADIUS SETTINGS */}
+      {activeTab === 'geofence-settings' && (
+        <div className="space-y-5">
+          {/* Precedence Waterfall Banner */}
+          <Card className="border-blue-500/25 bg-gradient-to-r from-blue-600/10 via-card to-emerald-600/5">
+            <CardContent className="p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-lg bg-blue-500/15 border border-blue-500/30 flex items-center justify-center text-blue-400">
+                    <ShieldCheck className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-bold">Deterministic GPS Precedence &amp; Security Guardrails</p>
+                    <p className="text-xs text-muted-foreground">Evaluated per check-in; mandatory company caps cannot be bypassed</p>
+                  </div>
+                </div>
+                <Badge variant="info" className="text-[11px] font-mono">
+                  Policy v{geofenceSettings.configVersion || 1}
+                </Badge>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="px-2.5 py-1 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 font-semibold">
+                  1. Salesman Override
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 text-muted-foreground" />
+                <span className="px-2.5 py-1 rounded-lg bg-blue-500/15 border border-blue-500/30 text-blue-300 font-semibold">
+                  2. Dealer Override
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 text-muted-foreground" />
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-semibold">
+                  3. Company ({geofenceSettings.companyDefaultRadiusMeters || 500}m)
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 text-muted-foreground" />
+                <span className="px-2.5 py-1 rounded-lg bg-muted border border-border text-muted-foreground font-medium">
+                  4. 500m Default
+                </span>
+                {(geofenceSettings.companyMaxRadiusMeters || geofenceSettings.companyMinRadiusMeters) && (
+                  <span className="ml-auto px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 font-semibold">
+                    Security Clamp:{' '}
+                    {geofenceSettings.companyMinRadiusMeters ? `Min ${geofenceSettings.companyMinRadiusMeters}m` : 'No Min'}
+                    {' · '}
+                    {geofenceSettings.companyMaxRadiusMeters ? `Max ${geofenceSettings.companyMaxRadiusMeters}m` : 'No Max'}
+                  </span>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="border-b border-border/60 py-3.5 px-5 flex flex-row items-center justify-between gap-2">
+              <CardTitle className="text-base flex items-center gap-2">
+                <LocateFixed className="w-4 h-4 text-blue-500" />
+                Company GPS Policy &amp; Mandatory Security Cap
+              </CardTitle>
+              <span className="text-[11px] text-muted-foreground">Incremented version logged on every save</span>
+            </CardHeader>
+            <CardContent className="p-5 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                <div className="p-3 rounded-xl border border-border bg-muted/20">
+                  <label className="font-semibold block mb-1.5 text-foreground">Company Default Radius</label>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min={10}
+                      max={50000}
+                      value={companyRadiusDraft}
+                      onChange={(e) => setCompanyRadiusDraft(e.target.value)}
+                      className="w-full h-9 pl-3 pr-10 text-sm font-semibold rounded-lg border border-input bg-background"
+                    />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-muted-foreground">m</span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground mt-1">Fallback when no salesman/dealer override exists.</p>
+                </div>
+                <div className="p-3 rounded-xl border border-amber-500/25 bg-amber-500/5">
+                  <label className="font-semibold block mb-1.5 text-foreground">Mandatory Max Security Cap</label>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min={10}
+                      max={50000}
+                      placeholder="No max cap"
+                      value={companyMaxRadiusDraft}
+                      onChange={(e) => setCompanyMaxRadiusDraft(e.target.value)}
+                      className="w-full h-9 pl-3 pr-10 text-sm font-semibold rounded-lg border border-input bg-background"
+                    />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-muted-foreground">m</span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground mt-1">Upper clamp cannot be exceeded by any override.</p>
+                </div>
+                <div className="p-3 rounded-xl border border-border bg-muted/20">
+                  <label className="font-semibold block mb-1.5 text-foreground">Minimum Security Floor</label>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      min={10}
+                      max={50000}
+                      placeholder="No min floor"
+                      value={companyMinRadiusDraft}
+                      onChange={(e) => setCompanyMinRadiusDraft(e.target.value)}
+                      className="w-full h-9 pl-3 pr-10 text-sm font-semibold rounded-lg border border-input bg-background"
+                    />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] text-muted-foreground">m</span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground mt-1">Prevents overly strict micro-geofences below GPS jitter.</p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span className="text-[11px] text-muted-foreground">
+                  Changes increment Policy Version and append an immutable audit event.
+                </span>
+                <Button size="sm" onClick={handleSaveCompanyRadius} className="gap-1.5">
+                  <Save className="w-3.5 h-3.5" />
+                  Save Company GPS Policy
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <Card className="overflow-hidden">
+              <CardHeader className="border-b border-border/60 py-3.5 px-5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <CardTitle className="text-sm flex items-center gap-2">
+                    <span className="w-5 h-5 rounded-md bg-indigo-500/15 text-indigo-400 text-[11px] font-bold flex items-center justify-center">1</span>
+                    Per-Salesman Overrides
+                  </CardTitle>
+                  <Badge variant="outline" className="text-[10px]">Highest Priority</Badge>
+                </div>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    placeholder="Filter salesman by name or email..."
+                    value={geoSalesmanQuery}
+                    onChange={(e) => setGeoSalesmanQuery(e.target.value)}
+                    className="w-full h-8 pl-8 pr-3 text-xs rounded-lg border border-input bg-background"
+                  />
+                </div>
+              </CardHeader>
+              <CardContent className="p-4 space-y-2.5 max-h-96 overflow-y-auto">
+                {(geofenceSettings.salesmen || [])
+                  .filter((sm) => {
+                    const q = geoSalesmanQuery.trim().toLowerCase();
+                    return !q || sm.name?.toLowerCase().includes(q) || sm.email?.toLowerCase().includes(q);
+                  })
+                  .map((sm) => {
+                  const val =
+                    salesmanRadiusDrafts[sm._id] !== undefined
+                      ? salesmanRadiusDrafts[sm._id]
+                      : sm.checkInRadiusMeters ?? '';
+                  const isCapped =
+                    sm.checkInRadiusMeters != null &&
+                    geofenceSettings.companyMaxRadiusMeters != null &&
+                    sm.checkInRadiusMeters > geofenceSettings.companyMaxRadiusMeters;
+                  return (
+                    <div key={sm._id} className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-border hover:bg-muted/20 transition-colors">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <p className="text-xs font-semibold truncate">{sm.name}</p>
+                          {isCapped && (
+                            <Badge variant="warning" className="text-[9px]">
+                              Clamped → {geofenceSettings.companyMaxRadiusMeters}m
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-muted-foreground truncate">{sm.email}</p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="relative">
+                          <input
+                            type="number"
+                            min={10}
+                            max={50000}
+                            placeholder="Inherited"
+                            value={val}
+                            onChange={(e) =>
+                              setSalesmanRadiusDrafts((p) => ({ ...p, [sm._id]: e.target.value }))
+                            }
+                            className="w-24 h-8 pl-2 pr-6 text-xs rounded-lg border border-input bg-background"
+                          />
+                          <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-muted-foreground">m</span>
+                        </div>
+                        {val !== '' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSalesmanRadiusDrafts((p) => ({ ...p, [sm._id]: '' }));
+                              handleSaveSalesmanRadius(sm._id, '');
+                            }}
+                            title="Clear override (inherit)"
+                            className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <Button size="sm" variant="outline" onClick={() => handleSaveSalesmanRadius(sm._id, val)} className="h-8 px-2.5 text-xs">
+                          Save
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+                {(geofenceSettings.salesmen || []).length === 0 && (
+                  <p className="text-xs text-muted-foreground py-6 text-center">No salesmen found in this workspace.</p>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card className="overflow-hidden">
+              <CardHeader className="border-b border-border/60 py-3.5 px-5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <CardTitle className="text-sm flex items-center gap-2">
+                    <span className="w-5 h-5 rounded-md bg-blue-500/15 text-blue-400 text-[11px] font-bold flex items-center justify-center">2</span>
+                    Per-Dealer Overrides
+                  </CardTitle>
+                  <Badge variant="outline" className="text-[10px]">Second Priority</Badge>
+                </div>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    placeholder="Filter dealer by shop name or code..."
+                    value={geoDealerQuery}
+                    onChange={(e) => setGeoDealerQuery(e.target.value)}
+                    className="w-full h-8 pl-8 pr-3 text-xs rounded-lg border border-input bg-background"
+                  />
+                </div>
+              </CardHeader>
+              <CardContent className="p-4 space-y-2.5 max-h-96 overflow-y-auto">
+                {(geofenceSettings.dealers || [])
+                  .filter((dl) => {
+                    const q = geoDealerQuery.trim().toLowerCase();
+                    return (
+                      !q ||
+                      (dl.shopName || dl.name || '').toLowerCase().includes(q) ||
+                      (dl.tallyShopCode || '').toLowerCase().includes(q)
+                    );
+                  })
+                  .slice(0, 60)
+                  .map((dl) => {
+                  const val =
+                    dealerRadiusDrafts[dl._id] !== undefined
+                      ? dealerRadiusDrafts[dl._id]
+                      : dl.checkInRadiusMeters ?? '';
+                  const isCapped =
+                    dl.checkInRadiusMeters != null &&
+                    geofenceSettings.companyMaxRadiusMeters != null &&
+                    dl.checkInRadiusMeters > geofenceSettings.companyMaxRadiusMeters;
+                  return (
+                    <div key={dl._id} className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-border hover:bg-muted/20 transition-colors">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <p className="text-xs font-semibold truncate">{dl.shopName || dl.name}</p>
+                          {isCapped && (
+                            <Badge variant="warning" className="text-[9px]">
+                              Clamped → {geofenceSettings.companyMaxRadiusMeters}m
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-muted-foreground truncate">{dl.tallyShopCode || 'Portal Dealer'}</p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="relative">
+                          <input
+                            type="number"
+                            min={10}
+                            max={50000}
+                            placeholder="Inherited"
+                            value={val}
+                            onChange={(e) =>
+                              setDealerRadiusDrafts((p) => ({ ...p, [dl._id]: e.target.value }))
+                            }
+                            className="w-24 h-8 pl-2 pr-6 text-xs rounded-lg border border-input bg-background"
+                          />
+                          <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-muted-foreground">m</span>
+                        </div>
+                        {val !== '' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDealerRadiusDrafts((p) => ({ ...p, [dl._id]: '' }));
+                              handleSaveDealerRadius(dl._id, '');
+                            }}
+                            title="Clear override (inherit)"
+                            className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <Button size="sm" variant="outline" onClick={() => handleSaveDealerRadius(dl._id, val)} className="h-8 px-2.5 text-xs">
+                          Save
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+                {(geofenceSettings.dealers || []).length === 0 && (
+                  <p className="text-xs text-muted-foreground py-6 text-center">
+                    Sync Unified Dealers in CRM Management to configure dealer-level radius overrides.
+                  </p>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+
+          <Card className="!p-0 overflow-hidden">
+            <CardHeader className="border-b border-border/60 py-3.5 px-5 !mb-0 !pb-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <CardTitle className="text-sm flex items-center gap-2">
+                  <History className="w-4 h-4 text-emerald-500" />
+                  <span>Geofence Configuration &amp; Check-In Audit History ({(geofenceSettings.auditLogs || []).length})</span>
+                  <Badge variant="outline" className="text-[10px]">Immutable Trail</Badge>
+                </CardTitle>
+                <select
+                  value={geoAuditFilter}
+                  onChange={(e) => setGeoAuditFilter(e.target.value)}
+                  className="h-8 px-2.5 text-xs font-semibold rounded-lg border border-input bg-background cursor-pointer"
+                  aria-label="Filter geofence audit events"
+                >
+                  <option value="ALL">All Events</option>
+                  <option value="CHECKIN_EVALUATION">Check-Ins</option>
+                  <option value="CONFIG_CHANGE">Config Changes</option>
+                </select>
+              </div>
+            </CardHeader>
+            <CardContent className="!p-0">
+              <Table className="table-fixed w-full">
+                <TableHeader>
+                  <TableRow className="bg-muted/30">
+                    <TableHead className="pl-5 w-[18%]">Time &amp; Ver</TableHead>
+                    <TableHead className="w-[16%]">Event</TableHead>
+                    <TableHead className="w-[12%]">Level</TableHead>
+                    <TableHead className="w-[13%]">Radius</TableHead>
+                    <TableHead className="w-[19%]">Context / Actor</TableHead>
+                    <TableHead className="pr-5 w-[22%]">Result</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(geofenceSettings.auditLogs || [])
+                    .filter((log) => geoAuditFilter === 'ALL' || log.eventType === geoAuditFilter)
+                    .map((log) => (
+                    <TableRow key={log._id} className="hover:bg-muted/20">
+                      <TableCell className="pl-5">
+                        <p className="text-xs truncate">{formatDateTime(log.createdAt)}</p>
+                        <p className="text-[10px] font-mono text-muted-foreground">v{log.configVersion || 1}</p>
+                      </TableCell>
+                      <TableCell className="text-xs font-semibold truncate" title={log.action}>
+                        {log.action}
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline" className="text-[10px]">{log.appliedLevel}</Badge>
+                      </TableCell>
+                      <TableCell className="text-xs font-semibold">
+                        <span>{log.effectiveRadiusMeters != null ? `${log.effectiveRadiusMeters}m` : 'Cleared'}</span>
+                        {log.cappedByCompanyRestriction && (
+                          <Badge variant="warning" className="ml-1 text-[9px]">Cap</Badge>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground truncate" title={log.shopName || log.dealerId?.shopName || log.salesmanId?.name || log.performedBy?.name || ''}>
+                        {log.shopName || log.dealerId?.shopName || log.salesmanId?.name || log.performedBy?.name || '—'}
+                      </TableCell>
+                      <TableCell className="text-xs pr-5 truncate" title={log.note || log.outcome || ''}>
+                        {log.eventType === 'CHECKIN_EVALUATION' ? (
+                          <Badge variant={log.allowed ? 'success' : 'destructive'} className="text-[10px]">
+                            {log.outcome} ({log.distanceMeters != null ? `${Math.round(log.distanceMeters)}m` : '—'})
+                          </Badge>
+                        ) : (
+                          <span className="text-muted-foreground">{log.note || 'Config updated'}</span>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                  {(geofenceSettings.auditLogs || []).length === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={6} className="text-center py-8 text-xs text-muted-foreground">
+                        No geofence configuration or check-in audit events recorded yet.
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        </div>
+      )}
     </div>
   );
 };

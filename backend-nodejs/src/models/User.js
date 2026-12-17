@@ -49,6 +49,47 @@ const userSchema = new mongoose.Schema({
     lng: { type: Number },
     radiusKm: { type: Number, default: 5 }
   },
+  checkInRadiusMeters: {
+    type: Number,
+    default: null,
+    min: 10,
+    max: 50000
+  },
+  dealerId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Dealer',
+    default: null
+  },
+  departmentId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Department',
+    default: null,
+    index: true
+  },
+  teamId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Team',
+    default: null,
+    index: true
+  },
+  reportsTo: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null
+  },
+  jobTitle: {
+    type: String,
+    trim: true,
+    default: ''
+  },
+  customPermissions: [{
+    capability: { type: String, required: true, trim: true },
+    actions: [{ type: String, trim: true }]
+  }],
+  delegatedAuthorities: {
+    type: [String],
+    default: []
+  },
   dutyStatus: {
     isOnDuty: { type: Boolean, default: true },
     lastDutyChangeAt: { type: Date },

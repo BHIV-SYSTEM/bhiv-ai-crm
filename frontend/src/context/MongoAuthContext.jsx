@@ -1,5 +1,6 @@
-import React, { createContext, useState, useContext, useEffect } from 'react';
+import { createContext, useState, useContext, useEffect, useCallback } from 'react';
 import { authService } from '@/services/auth/mongoAuthService';
+import orgAPI from '@/services/api/orgAPI';
 import toast from 'react-hot-toast';
 
 const AuthContext = createContext(null);
@@ -9,6 +10,20 @@ export const AuthProvider = ({ children }) => {
   const [session, setSession] = useState(null);
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState(null);
+  const [permissions, setPermissions] = useState(null);
+
+  const refreshPermissions = useCallback(async () => {
+    try {
+      const res = await orgAPI.getMyPermissions();
+      if (res?.data?.data) {
+        setPermissions(res.data.data);
+        return res.data.data;
+      }
+    } catch {
+      // Permissions endpoint is optional during anonymous or bootstrap state
+    }
+    return null;
+  }, []);
 
   useEffect(() => {
     // Safety timeout
@@ -26,6 +41,7 @@ export const AuthProvider = ({ children }) => {
           setSession(data.session);
           setUser(data.session.user);
           setProfile(data.session.user);
+          refreshPermissions();
         }
       } catch (error) {
         console.error('Error initializing auth:', error);
@@ -40,7 +56,7 @@ export const AuthProvider = ({ children }) => {
     return () => {
       clearTimeout(safetyTimeout);
     };
-  }, []);
+  }, [refreshPermissions]);
 
   const login = async (email, password, rememberMe = true) => {
     setLoading(true);
@@ -51,6 +67,7 @@ export const AuthProvider = ({ children }) => {
         setUser(result.user);
         setSession(result.session);
         setProfile(result.user);
+        refreshPermissions();
         
         toast.success(`Welcome back, ${result.user.name}!`);
         return result;
@@ -149,6 +166,7 @@ export const AuthProvider = ({ children }) => {
       setUser(null);
       setSession(null);
       setProfile(null);
+      setPermissions(null);
       toast.success('Logged out successfully');
     } catch (error) {
       console.error('Logout error:', error);
@@ -169,7 +187,7 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const updateProfile = async (data) => {
+  const updateProfile = async () => {
     try {
       // This would need an update endpoint in the backend
       toast.info('Profile update not yet implemented');
@@ -179,10 +197,28 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
+  const hasCapability = useCallback(
+    (capability, action = 'view') => {
+      if (user?.role === 'super_admin') return true;
+      const list = permissions?.effectivePermissions?.[capability];
+      return Array.isArray(list) && list.includes(action);
+    },
+    [permissions, user?.role]
+  );
+
   const value = {
     user,
     session,
     profile,
+    permissions,
+    enabledModules: permissions?.enabledModules || null,
+    effectivePermissions: permissions?.effectivePermissions || {},
+    roleRank: permissions?.rank || 0,
+    department: permissions?.department || null,
+    team: permissions?.team || null,
+    tenantPolicies: permissions?.tenantPolicies || {},
+    refreshPermissions,
+    hasCapability,
     loading,
     login,
     register,
@@ -195,10 +231,15 @@ export const AuthProvider = ({ children }) => {
     updatePassword,
     isAuthenticated: !!user,
     isSuperAdmin: user?.role === 'super_admin',
-    isAdmin: user?.role === 'admin' || user?.role === 'super_admin',
-    isManager: user?.role === 'manager',
+    isTenantOwner: user?.role === 'tenant_owner',
+    isCXO: user?.role === 'cxo',
+    isAdmin: ['admin', 'super_admin', 'tenant_owner', 'cxo'].includes(user?.role),
+    isManager: user?.role === 'manager' || user?.role === 'dept_manager',
+    isTeamLead: user?.role === 'team_lead',
+    isEmployee: user?.role === 'employee',
     isSeller: user?.role === 'seller',
-    isCustomer: user?.role === 'customer'
+    isDealer: user?.role === 'dealer',
+    isCustomer: user?.role === 'customer' || user?.role === 'dealer'
   };
 
   return (

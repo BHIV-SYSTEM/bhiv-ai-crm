@@ -43,6 +43,40 @@ const productSchema = new mongoose.Schema({
     min: [0, 'Stock quantity cannot be negative'],
     default: 0
   },
+  reservedQuantity: {
+    type: Number,
+    min: [0, 'Reserved quantity cannot be negative'],
+    default: 0
+  },
+  godownStocks: [{
+    godownId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Godown',
+      required: true
+    },
+    godownName: {
+      type: String,
+      required: true,
+      trim: true
+    },
+    godownCode: {
+      type: String,
+      default: '',
+      uppercase: true,
+      trim: true
+    },
+    quantity: {
+      type: Number,
+      required: true,
+      min: [0, 'Godown quantity cannot be negative'],
+      default: 0
+    },
+    reservedQuantity: {
+      type: Number,
+      min: [0, 'Godown reserved quantity cannot be negative'],
+      default: 0
+    }
+  }],
   minThreshold: {
     type: Number,
     required: [true, 'Minimum threshold is required'],
@@ -77,6 +111,20 @@ const productSchema = new mongoose.Schema({
 productSchema.index({ tenant_id: 1, sku: 1 }, { unique: true });
 productSchema.index({ name: 'text', description: 'text' });
 productSchema.index({ stockQuantity: 1, minThreshold: 1 });
+
+// Virtual for available (unreserved) stock
+productSchema.virtual('availableQuantity').get(function() {
+  return Math.max(0, Number(this.stockQuantity || 0) - Number(this.reservedQuantity || 0));
+});
+
+// Keep aggregate stockQuantity/reservedQuantity aligned with godownStocks when modified
+productSchema.pre('save', function(next) {
+  if (Array.isArray(this.godownStocks) && this.godownStocks.length > 0 && this.isModified('godownStocks')) {
+    this.stockQuantity = this.godownStocks.reduce((sum, g) => sum + Math.max(0, Number(g.quantity || 0)), 0);
+    this.reservedQuantity = this.godownStocks.reduce((sum, g) => sum + Math.max(0, Number(g.reservedQuantity || 0)), 0);
+  }
+  next();
+});
 
 // Virtual for low stock status
 productSchema.virtual('isLowStock').get(function() {

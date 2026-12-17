@@ -1,4 +1,4 @@
-import React, { Suspense, lazy } from 'react';
+import { Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import AppToaster from './components/common/ui/AppToaster';
 import Layout from './components/layout/Layout';
@@ -44,6 +44,11 @@ const FieldProofReviews = lazy(() => import('./pages/FieldProofReviews'));
 const FieldAgent = lazy(() => import('./pages/FieldAgent'));
 const SalesmanPortal = lazy(() => import('./pages/SalesmanPortal'));
 const SalesmanTracking = lazy(() => import('./pages/SalesmanTracking'));
+const BOSDashboard = lazy(() => import('./pages/BOSDashboard'));
+const OrgGovernance = lazy(() => import('./pages/OrgGovernance'));
+const ControlCentre = lazy(() => import('./pages/ControlCentre'));
+const CapabilitiesHub = lazy(() => import('./pages/CapabilitiesHub'));
+const CXOSuite = lazy(() => import('./pages/CXOSuite'));
 
 // Auth Pages (non-login flows lazy-loaded)
 const Signup = lazy(() => import('./pages/auth/Signup'));
@@ -126,6 +131,11 @@ function App() {
             <Route path={ROUTES.FIELD_AGENT} element={<FieldAgent />} />
             <Route path={ROUTES.SALESMAN} element={<SalesmanPortal />} />
             <Route path={ROUTES.SALESMAN_TRACKING} element={<SalesmanTracking />} />
+            <Route path={ROUTES.BOS} element={<BOSDashboard />} />
+            <Route path={ROUTES.ORG_GOVERNANCE} element={<OrgGovernance />} />
+            <Route path={ROUTES.CONTROL_CENTRE} element={<ControlCentre />} />
+            <Route path={ROUTES.CAPABILITIES} element={<CapabilitiesHub />} />
+            <Route path={ROUTES.CXO_SUITE} element={<CXOSuite />} />
             <Route path="/customer-portal" element={<CustomerDashboard />} />
             <Route path="/customer-portal/orders" element={<CustomerOrders />} />
             <Route path="/customer-portal/account" element={<CustomerAccount />} />

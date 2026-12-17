@@ -1,0 +1,66 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 584 >>
+stream
+BT
+/F1 13 Tf
+1 0 0 1 45 745 Tm
+(SUNDRY DEBTORS CLOSING BALANCE SUMMARY) Tj
+/F1 10 Tf
+1 0 0 1 45 715 Tm
+(Ledger Account) Tj
+/F1 10 Tf
+1 0 0 1 410 715 Tm
+(Closing Balance) Tj
+/F1 10 Tf
+1 0 0 1 45 690 Tm
+(KIRAN ELECTRONICS MAROL) Tj
+/F1 10 Tf
+1 0 0 1 410 690 Tm
+(42,500.00) Tj
+/F1 10 Tf
+1 0 0 1 45 670 Tm
+(AMBIKA COLLECTIONS SANTACRUZ) Tj
+/F1 10 Tf
+1 0 0 1 410 670 Tm
+(19,800.00 Dr) Tj
+/F1 10 Tf
+1 0 0 1 45 650 Tm
+(BALAJI DISTRIBUTORS GHATKOPAR) Tj
+/F1 10 Tf
+1 0 0 1 410 650 Tm
+(Rs. 27,150/-) Tj
+/F1 10 Tf
+1 0 0 1 45 625 Tm
+(Grand Total) Tj
+/F1 10 Tf
+1 0 0 1 410 625 Tm
+(89,450.00) Tj
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000000876 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+946
+%%EOF

@@ -6,9 +6,11 @@ import User from '../models/User.js';
 import Order from '../models/Order.js';
 import Product from '../models/Product.js';
 import { protect } from '../middleware/auth.js';
-import { isSuperAdmin } from '../middleware/authorize.js';
+import { isSuperAdmin, isAdminOrManager } from '../middleware/authorize.js';
 import { validate } from '../middleware/validate.js';
-import { HTTP_STATUS, USER_ROLES, DEFAULT_TENANT_ID } from '../config/constants.js';
+import { HTTP_STATUS, USER_ROLES, DEFAULT_TENANT_ID, TENANT_MODULE_KEYS } from '../config/constants.js';
+import { resolveRequestTenantId } from '../utils/tenantScope.js';
+import { getDefaultEnabledModules } from '../services/rbacService.js';
 
 const router = express.Router();
 
@@ -81,6 +83,70 @@ router.get('/my', async (req, res) => {
 });
 
 /**
+ * PUT /api/companies/my/settings
+ * Admin/Manager/SuperAdmin: update company operational settings (default GPS check-in radius & stock allocation policy).
+ */
+router.put('/my/settings', isAdminOrManager, async (req, res) => {
+  try {
+    const tenantId = resolveRequestTenantId(req);
+    const company = await Company.findOne({ tenant_id: tenantId });
+    if (!company) {
+      return res.status(HTTP_STATUS.NOT_FOUND).json({
+        success: false,
+        message: 'Company workspace not found',
+      });
+    }
+
+    if (req.body.defaultCheckInRadiusMeters !== undefined) {
+      const r = Number(req.body.defaultCheckInRadiusMeters);
+      if (!Number.isFinite(r) || r < 10 || r > 50000) {
+        return res.status(HTTP_STATUS.BAD_REQUEST).json({
+          success: false,
+          message: 'defaultCheckInRadiusMeters must be between 10 and 50000',
+        });
+      }
+      company.defaultCheckInRadiusMeters = Math.round(r);
+    }
+
+    if (req.body.allocationPolicy && typeof req.body.allocationPolicy === 'object') {
+      const { mode, priorityOrder, allowPartialFulfillment, maxOverdueRatioForPriority } =
+        req.body.allocationPolicy;
+      if (mode && ['FCFS', 'PRIORITY'].includes(mode)) {
+        company.allocationPolicy.mode = mode;
+      }
+      if (Array.isArray(priorityOrder) && priorityOrder.length > 0) {
+        const validKeys = ['dealerTier', 'orderValue', 'outstandingStatus'];
+        const filtered = priorityOrder.filter((k) => validKeys.includes(k));
+        if (filtered.length > 0) {
+          company.allocationPolicy.priorityOrder = filtered;
+        }
+      }
+      if (typeof allowPartialFulfillment === 'boolean') {
+        company.allocationPolicy.allowPartialFulfillment = allowPartialFulfillment;
+      }
+      if (maxOverdueRatioForPriority !== undefined) {
+        const ratio = Number(maxOverdueRatioForPriority);
+        if (Number.isFinite(ratio) && ratio >= 0 && ratio <= 1) {
+          company.allocationPolicy.maxOverdueRatioForPriority = ratio;
+        }
+      }
+    }
+
+    await company.save();
+    return res.json({
+      success: true,
+      message: 'Company settings updated successfully',
+      data: { company },
+    });
+  } catch (error) {
+    return res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
+      success: false,
+      message: error.message,
+    });
+  }
+});
+
+/**
  * GET /api/companies
  * Super Admin only: list all companies with live per-company stats.
  */
@@ -102,6 +168,7 @@ router.get('/', isSuperAdmin, async (req, res) => {
     const companies = await Company.find(query)
       .sort({ createdAt: -1 })
       .populate('createdBy', 'name email')
+      .populate('ownerUserId', 'name email role')
       .lean();
 
     const tenantIds = companies.map((c) => c.tenant_id);
@@ -117,6 +184,7 @@ router.get('/', isSuperAdmin, async (req, res) => {
             managerCount: { $sum: { $cond: [{ $eq: ['$role', USER_ROLES.MANAGER] }, 1, 0] } },
             salesmanCount: { $sum: { $cond: [{ $eq: ['$role', USER_ROLES.SALESMAN] }, 1, 0] } },
             customerCount: { $sum: { $cond: [{ $eq: ['$role', USER_ROLES.CUSTOMER] }, 1, 0] } },
+            dealerCount: { $sum: { $cond: [{ $eq: ['$role', USER_ROLES.DEALER] }, 1, 0] } },
           },
         },
       ]),
@@ -144,6 +212,7 @@ router.get('/', isSuperAdmin, async (req, res) => {
           managerCount: u.managerCount || 0,
           salesmanCount: u.salesmanCount || 0,
           customerCount: u.customerCount || 0,
+          dealerCount: u.dealerCount || 0,
           totalOrders: orderMap.get(c.tenant_id) || 0,
           totalProducts: productMap.get(c.tenant_id) || 0,
         },
@@ -265,6 +334,147 @@ router.post(
     }
   }
 );
+
+/**
+ * PUT /api/companies/:id/modules
+ * Platform Super Admin: activate/deactivate modules & configure tenant-level policies.
+ */
+router.put('/:id/modules', isSuperAdmin, async (req, res) => {
+  try {
+    const company = await Company.findById(req.params.id);
+    if (!company) {
+      return res.status(HTTP_STATUS.NOT_FOUND).json({ success: false, message: 'Company not found' });
+    }
+
+    const { enabledModules, tenantPolicies } = req.body;
+    if (enabledModules && typeof enabledModules === 'object') {
+      const current = { ...getDefaultEnabledModules(), ...(company.enabledModules || {}) };
+      for (const key of TENANT_MODULE_KEYS) {
+        if (typeof enabledModules[key] === 'boolean') {
+          current[key] = enabledModules[key];
+        }
+      }
+      company.enabledModules = current;
+      company.markModified('enabledModules');
+    }
+
+    if (tenantPolicies && typeof tenantPolicies === 'object') {
+      const nextPolicies = { ...(company.tenantPolicies || {}) };
+      if (tenantPolicies.maxUsers !== undefined) {
+        const parsedMax = Number(tenantPolicies.maxUsers);
+        if (!Number.isFinite(parsedMax) || parsedMax < 1 || parsedMax > 100000) {
+          return res.status(HTTP_STATUS.BAD_REQUEST).json({
+            success: false,
+            message: 'maxUsers must be between 1 and 100000',
+          });
+        }
+        nextPolicies.maxUsers = Math.round(parsedMax);
+      }
+      if (typeof tenantPolicies.allowAuthorityDelegation === 'boolean') {
+        nextPolicies.allowAuthorityDelegation = tenantPolicies.allowAuthorityDelegation;
+      }
+      if (typeof tenantPolicies.requireMappingApproval === 'boolean') {
+        nextPolicies.requireMappingApproval = tenantPolicies.requireMappingApproval;
+      }
+      if (typeof tenantPolicies.enforceDepartmentIsolation === 'boolean') {
+        nextPolicies.enforceDepartmentIsolation = tenantPolicies.enforceDepartmentIsolation;
+      }
+      company.tenantPolicies = nextPolicies;
+    }
+
+    await company.save();
+    return res.json({
+      success: true,
+      message: `Updated modules & policies for "${company.name}"`,
+      data: {
+        company,
+        enabledModules: company.enabledModules,
+        tenantPolicies: company.tenantPolicies,
+      },
+    });
+  } catch (error) {
+    return res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
+      success: false,
+      message: error.message,
+    });
+  }
+});
+
+/**
+ * POST /api/companies/:id/appoint-owner
+ * Platform Super Admin: appoint or create the Tenant Owner for a company workspace.
+ */
+router.post('/:id/appoint-owner', isSuperAdmin, async (req, res) => {
+  try {
+    const company = await Company.findById(req.params.id);
+    if (!company) {
+      return res.status(HTTP_STATUS.NOT_FOUND).json({ success: false, message: 'Company not found' });
+    }
+
+    const { userId, name, email, password } = req.body;
+    let owner = null;
+
+    if (userId) {
+      owner = await User.findOne({ _id: userId, tenant_id: company.tenant_id });
+      if (!owner) {
+        return res.status(HTTP_STATUS.NOT_FOUND).json({
+          success: false,
+          message: 'Selected user does not belong to this company workspace',
+        });
+      }
+      owner.role = USER_ROLES.TENANT_OWNER;
+      await owner.save();
+    } else {
+      if (!name || !email || !password) {
+        return res.status(HTTP_STATUS.BAD_REQUEST).json({
+          success: false,
+          message: 'Provide either an existing userId or name, email, and password to create a Tenant Owner.',
+        });
+      }
+      if (String(password).length < 6) {
+        return res.status(HTTP_STATUS.BAD_REQUEST).json({
+          success: false,
+          message: 'Password must be at least 6 characters.',
+        });
+      }
+      const normalizedEmail = String(email).toLowerCase().trim();
+      const existing = await User.findOne({ email: normalizedEmail });
+      if (existing) {
+        return res.status(HTTP_STATUS.CONFLICT).json({
+          success: false,
+          message: `User with email "${normalizedEmail}" already exists.`,
+        });
+      }
+      owner = await User.create({
+        name: String(name).trim(),
+        email: normalizedEmail,
+        password: String(password),
+        role: USER_ROLES.TENANT_OWNER,
+        tenant_id: company.tenant_id,
+        jobTitle: 'Tenant Owner / Super Admin',
+        isActive: true,
+        createdBy: req.user._id,
+      });
+    }
+
+    company.ownerUserId = owner._id;
+    await company.save();
+
+    return res.json({
+      success: true,
+      message: `${owner.name} appointed as Tenant Owner for "${company.name}"`,
+      data: {
+        company,
+        owner: owner.toPublicJSON(),
+      },
+    });
+  } catch (error) {
+    return res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
+      success: false,
+      message: error.message,
+    });
+  }
+});
 
 /**
  * PUT /api/companies/:id

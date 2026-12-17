@@ -91,6 +91,12 @@ const salesmanVisitSchema = new mongoose.Schema(
       index: true,
       trim: true,
     },
+    dealerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Dealer',
+      default: null,
+      index: true,
+    },
     shopSnapshot: {
       code: { type: String, default: '' },
       name: { type: String, required: true, trim: true },
@@ -108,6 +114,13 @@ const salesmanVisitSchema = new mongoose.Schema(
       accuracyMeters: { type: Number, default: 0, min: 0 },
       distanceMeters: { type: Number, required: true, min: 0 },
       radiusMeters: { type: Number, default: 500 },
+      appliedLevel: {
+        type: String,
+        enum: ['SALESMAN', 'DEALER', 'COMPANY', 'DEFAULT'],
+        default: 'DEFAULT',
+      },
+      configVersion: { type: Number, default: 1 },
+      cappedByCompanyRestriction: { type: Boolean, default: false },
       withinRadius: { type: Boolean, default: true },
     },
     photos: {

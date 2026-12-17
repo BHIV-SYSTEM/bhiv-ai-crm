@@ -8,6 +8,8 @@ import emailService from '../services/emailService.js';
 import InventoryLog from '../models/InventoryLog.js';
 import { publishPurchaseApproved } from '../services/arthaEventPublisher.js';
 import { tenantFilter, canAccessTenantDoc } from '../utils/tenantScope.js';
+import { allocatePendingOrdersForProduct } from '../services/allocationService.js';
+import { emitStockEvent, emitBosUpdate } from '../services/realtimeService.js';
 
 const router = express.Router();
 
@@ -320,14 +322,29 @@ router.put('/:id/complete', isAdminOrManager, async (req, res) => {
       }).catch((e) => console.warn('Failed to publish supplier.purchase-approved to ARTHA:', e.message));
     });
 
+    // Re-allocate waiting ON_HOLD / PARTIAL orders for this SKU per company rule
+    const reallocatedOrders = await allocatePendingOrdersForProduct({
+      productId: product._id,
+      tenantId: product.tenant_id,
+    });
+
+    emitStockEvent(product.tenant_id, {
+      productId: String(product._id),
+      sku: product.sku,
+      stockQuantity: product.stockQuantity,
+      reservedQuantity: product.reservedQuantity,
+      availableQuantity: Math.max(0, Number(product.stockQuantity || 0) - Number(product.reservedQuantity || 0)),
+    });
+    emitBosUpdate(product.tenant_id, { reason: 'restock_completed', productId: String(product._id) });
+
     const populatedRequest = await RestockRequest.findById(request._id)
-      .populate('productId', 'name sku stockQuantity minThreshold')
+      .populate('productId', 'name sku stockQuantity reservedQuantity minThreshold')
       .populate('restockedBy', 'name email');
 
     res.json({
       success: true,
       message: 'Restock completed successfully',
-      data: { request: populatedRequest, product }
+      data: { request: populatedRequest, product, reallocatedOrdersCount: reallocatedOrders.length }
     });
   } catch (error) {
     res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({

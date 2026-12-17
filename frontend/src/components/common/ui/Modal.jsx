@@ -1,4 +1,3 @@
-import React from 'react';
 import { X } from 'lucide-react';
 import { cn } from '@/utils/helpers';
 import Button from './Button';
@@ -34,22 +33,22 @@ export const Modal = ({
       {/* Modal */}
       <div 
         className={cn(
-          'relative bg-card rounded-lg shadow-xl p-6 m-4 w-full animate-scale-in',
+          'relative bg-card rounded-2xl border border-border shadow-2xl p-5 sm:p-6 m-4 w-full animate-scale-in',
           sizes[size],
           className
         )}
       >
         {/* Header */}
         {(title || showCloseButton) && (
-          <div className="flex items-start justify-between mb-4">
+          <div className="flex items-start justify-between mb-3.5 pb-3 border-b border-border/60">
             <div className="flex-1">
               {title && (
-                <h2 className="text-2xl font-heading font-bold tracking-tight">
+                <h2 className="text-xl sm:text-2xl font-heading font-bold tracking-tight">
                   {title}
                 </h2>
               )}
               {description && (
-                <p className="text-sm text-muted-foreground mt-1">
+                <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
                   {description}
                 </p>
               )}
@@ -59,7 +58,7 @@ export const Modal = ({
                 variant="ghost"
                 size="icon"
                 onClick={onClose}
-                className="ml-4"
+                className="ml-4 shrink-0"
               >
                 <X className="h-4 w-4" />
               </Button>
@@ -68,7 +67,7 @@ export const Modal = ({
         )}
         
         {/* Content */}
-        <div className="custom-scrollbar max-h-[calc(100vh-200px)] overflow-y-auto">
+        <div className="custom-scrollbar max-h-[calc(100vh-130px)] overflow-y-auto pr-0.5">
           {children}
         </div>
       </div>
@@ -77,7 +76,7 @@ export const Modal = ({
 };
 
 export const ModalFooter = ({ className, children, ...props }) => (
-  <div className={cn('flex items-center justify-end gap-3 mt-6 pt-6 border-t', className)} {...props}>
+  <div className={cn('flex items-center justify-end gap-3 mt-4 pt-4 border-t border-border/60', className)} {...props}>
     {children}
   </div>
 );

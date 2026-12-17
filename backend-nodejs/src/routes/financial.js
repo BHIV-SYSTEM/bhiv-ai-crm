@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { protect } from '../middleware/auth.js';
+import { isBuyerRole } from '../config/constants.js';
 import {
   REPORT_TYPES,
   callArtha,
@@ -113,7 +114,7 @@ const customerInvoiceScope = (user) => {
 router.get('/invoices', async (req, res) => {
   const traceId = traceOf(req);
   const query = { ...req.query };
-  if (req.user?.role === 'customer') {
+  if (isBuyerRole(req.user?.role)) {
     const scope = customerInvoiceScope(req.user);
     delete query.customerEmail;
     delete query.customerGSTIN;
@@ -139,7 +140,7 @@ router.get('/invoices/:id/pdf', async (req, res) => {
   if (!id) {
     return res.status(400).json({ success: false, code: 'invalid_id', message: 'Invoice id is required' });
   }
-  if (req.user?.role === 'customer') {
+  if (isBuyerRole(req.user?.role)) {
     // Ownership guard: customers may only fetch PDFs of their own invoices.
     const meta = await callArtha({ path: `/invoices/${id}`, tenantId: tenantOf(req), traceId });
     if (!meta.ok) return sendBridgeError(res, meta);

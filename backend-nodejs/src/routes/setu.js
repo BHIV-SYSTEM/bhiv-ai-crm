@@ -15,8 +15,18 @@ const pdfUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 25 * 1024 * 1024, files: 1 },
   fileFilter: (req, file, cb) => {
-    const isPdf = file.mimetype === 'application/pdf' || /\.pdf$/i.test(file.originalname || '');
-    if (!isPdf) return cb(new Error('Only PDF files are accepted.'));
+    const allowedMime = [
+      'application/pdf',
+      'text/csv',
+      'application/csv',
+      'application/vnd.ms-excel',
+      'text/plain',
+      'text/tab-separated-values',
+    ].includes(file.mimetype);
+    const allowedExt = /\.(pdf|csv|tsv|txt)$/i.test(file.originalname || '');
+    if (!allowedMime && !allowedExt) {
+      return cb(new Error('Only PDF or CSV receivable export files are accepted.'));
+    }
     cb(null, true);
   },
 });
@@ -453,16 +463,18 @@ router.post('/bright/receivables/upload-pdf', (req, res) => {
         return res.status(422).json({
           success: false,
           error: 'no_customers_parsed',
-          message: 'No customer receivable tables were detected in this PDF.',
+          message:
+            'No customer receivable tables or balances were detected. Please upload a searchable Tally/ERP Receivable PDF (BizAnalyst, Tally Prime, Excel-to-PDF) or CSV export.',
         });
       }
       await saveActiveReceivablesLedger(canonical, tenantId);
       const enriched = enrichReceivablesForUI(canonical);
       return res.status(200).json({ success: true, ...enriched });
     } catch (error) {
-      return res.status(500).json({
+      const status = error.code === 'SCANNED_PDF' ? 422 : 500;
+      return res.status(status).json({
         success: false,
-        error: 'pdf_parse_failed',
+        error: error.code === 'SCANNED_PDF' ? 'scanned_pdf' : 'pdf_parse_failed',
         message: error.message,
       });
     }

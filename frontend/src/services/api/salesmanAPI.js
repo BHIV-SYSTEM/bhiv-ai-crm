@@ -58,6 +58,24 @@ export const salesmanAPI = {
       `/api/admin/salesman/visits/${encodeURIComponent(visitId)}/order-notes/${encodeURIComponent(noteId)}`,
       payload
     ),
+  adminGetGeofenceSettings: () => apiClient.get('/api/admin/salesman/settings/geofence'),
+  adminUpdateCompanyGeofence: (payload) =>
+    apiClient.put(
+      '/api/admin/salesman/settings/geofence',
+      typeof payload === 'number' ? { defaultCheckInRadiusMeters: payload } : payload
+    ),
+  adminGetGeofenceAudit: (params = {}) =>
+    apiClient.get('/api/admin/salesman/geofence/audit', { params }),
+  adminUpdateSalesmanGeofence: (salesmanId, checkInRadiusMeters) =>
+    apiClient.put(`/api/admin/salesman/${encodeURIComponent(salesmanId)}/geofence`, {
+      checkInRadiusMeters,
+    }),
+  getMyDailyReport: (date) =>
+    apiClient.get('/api/salesman/reports/daily', { params: date ? { date } : {} }),
+  adminGetDailyReports: (date) =>
+    apiClient.get('/api/admin/salesman/reports/daily', { params: date ? { date } : {} }),
+  adminGetMonthlySummary: (month) =>
+    apiClient.get('/api/admin/salesman/reports/monthly', { params: month ? { month } : {} }),
 };
 
 export default salesmanAPI;

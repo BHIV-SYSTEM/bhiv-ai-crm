@@ -7,7 +7,7 @@ import FieldAgentTask from '../models/FieldAgentTask.js';
 import SalesmanVisit from '../models/SalesmanVisit.js';
 import { protect } from '../middleware/auth.js';
 import { isAdminOrManager, denyPortalRoles } from '../middleware/authorize.js';
-import { HTTP_STATUS, ORDER_STATUS, USER_ROLES, RESTOCK_STATUS } from '../config/constants.js';
+import { HTTP_STATUS, ORDER_STATUS, USER_ROLES, RESTOCK_STATUS, isBuyerRole } from '../config/constants.js';
 import { tenantFilter } from '../utils/tenantScope.js';
 
 const router = express.Router();
@@ -32,7 +32,7 @@ router.get('/stats', async (req, res) => {
       const totalUsers = await User.countDocuments(userScope);
       const activeCustomers = await User.countDocuments({
         ...tFilter,
-        role: USER_ROLES.CUSTOMER,
+        role: { $in: [USER_ROLES.CUSTOMER, USER_ROLES.DEALER] },
         isActive: true
       });
 
@@ -41,7 +41,8 @@ router.get('/stats', async (req, res) => {
         activeCustomers,
         adminCount: await User.countDocuments({ ...tFilter, role: USER_ROLES.ADMIN }),
         managerCount: await User.countDocuments({ ...tFilter, role: USER_ROLES.MANAGER }),
-        customerCount: await User.countDocuments({ ...tFilter, role: USER_ROLES.CUSTOMER })
+        customerCount: await User.countDocuments({ ...tFilter, role: USER_ROLES.CUSTOMER }),
+        dealerCount: await User.countDocuments({ ...tFilter, role: USER_ROLES.DEALER })
       };
     }
 
@@ -62,7 +63,7 @@ router.get('/stats', async (req, res) => {
 
     // Order statistics
     let orderQuery = { ...tFilter };
-    if (req.user.role === USER_ROLES.CUSTOMER) {
+    if (isBuyerRole(req.user.role)) {
       orderQuery.customerId = req.user._id;
     }
 
@@ -124,7 +125,7 @@ router.get('/recent-activity', async (req, res) => {
     const isStaff = [USER_ROLES.SUPER_ADMIN, USER_ROLES.ADMIN, USER_ROLES.MANAGER].includes(req.user.role);
 
     let orderQuery = { ...tFilter };
-    if (req.user.role === USER_ROLES.CUSTOMER) {
+    if (isBuyerRole(req.user.role)) {
       orderQuery.customerId = req.user._id;
     }
 

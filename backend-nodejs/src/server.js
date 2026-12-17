@@ -1,4 +1,5 @@
 import express from 'express';
+import http from 'node:http';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
@@ -9,6 +10,7 @@ import connectDatabase from './config/database.js';
 import bootstrapPlatform from './utils/bootstrapPlatform.js';
 import errorHandler from './middleware/errorHandler.js';
 import { protect } from './middleware/auth.js';
+import { initRealtime } from './services/realtimeService.js';
 
 // Import routes
 import authRoutes from './routes/auth.js';
@@ -35,6 +37,16 @@ import fieldAgentRoutes from './routes/fieldAgent.js';
 import fieldReviewsRoutes from './routes/fieldReviews.js';
 import salesmanRoutes from './routes/salesman.js';
 import adminSalesmanRoutes from './routes/adminSalesman.js';
+import dealerRoutes from './routes/dealers.js';
+import conversationRoutes from './routes/conversations.js';
+import godownRoutes from './routes/godowns.js';
+import opportunityRoutes from './routes/opportunities.js';
+import bosRoutes from './routes/bos.js';
+import reportRoutes from './routes/reports.js';
+import orgRoutes from './routes/org.js';
+import controlCentreRoutes from './routes/controlCentre.js';
+import capabilitiesRoutes from './routes/capabilities.js';
+import cxoBiqosRoutes from './routes/cxoBiqos.js';
 
 // Load environment variables
 dotenv.config();
@@ -176,6 +188,16 @@ app.use('/api/field-agent', fieldAgentRoutes);
 app.use('/api/field-reviews', fieldReviewsRoutes);
 app.use('/api/salesman', salesmanRoutes);
 app.use('/api/admin/salesman', adminSalesmanRoutes);
+app.use('/api/dealers', dealerRoutes);
+app.use('/api/dealers', conversationRoutes);
+app.use('/api/godowns', godownRoutes);
+app.use('/api/opportunities', opportunityRoutes);
+app.use('/api/bos', bosRoutes);
+app.use('/api/reports', reportRoutes);
+app.use('/api/org', orgRoutes);
+app.use('/api/control-centre', controlCentreRoutes);
+app.use('/api/capabilities', capabilitiesRoutes);
+app.use('/api', cxoBiqosRoutes);
 app.use('/setu', setuRoutes);
 app.use('/api/setu', setuRoutes);
 app.use('/v1/setu', setuRoutes);
@@ -220,13 +242,17 @@ app.use((req, res) => {
 // Error handling middleware (must be last)
 app.use(errorHandler);
 
-// Start server
+// Start server (with Socket.IO real-time support)
 const PORT = process.env.PORT || 8000;
-const server = app.listen(PORT, () => {
+const server = http.createServer(app);
+initRealtime(server);
+
+server.listen(PORT, () => {
   console.log('========================================');
   console.log('🚀 AI CRM Logistics Server Started');
   console.log('========================================');
   console.log(`📡 Server running on port ${PORT}`);
+  console.log(`⚡ Socket.IO real-time push enabled`);
   console.log(`🌍 Environment: ${process.env.NODE_ENV || 'development'}`);
   console.log(`📝 API URL: http://localhost:${PORT}`);
   console.log('========================================');

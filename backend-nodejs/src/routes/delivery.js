@@ -4,7 +4,7 @@ import Shipment from '../models/Shipment.js';
 import Order from '../models/Order.js';
 import Notification from '../models/Notification.js';
 import { protect } from '../middleware/auth.js';
-import { USER_ROLES, HTTP_STATUS } from '../config/constants.js';
+import { USER_ROLES, HTTP_STATUS, isBuyerRole } from '../config/constants.js';
 import { tenantFilter, resolveRequestTenantId, canAccessTenantDoc } from '../utils/tenantScope.js';
 
 const router = express.Router();
@@ -13,7 +13,7 @@ const router = express.Router();
 // data is never served anonymously).
 router.use(protect);
 
-const isCustomer = (user) => user?.role === USER_ROLES.CUSTOMER;
+const isCustomer = (user) => isBuyerRole(user?.role);
 const isSeller = (user) => user?.role === USER_ROLES.SELLER;
 
 /**

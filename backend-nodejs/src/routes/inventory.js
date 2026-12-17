@@ -7,6 +7,8 @@ import { isAdminOrManager } from '../middleware/authorize.js';
 import { validate } from '../middleware/validate.js';
 import { HTTP_STATUS, INVENTORY_CHANGE_TYPE } from '../config/constants.js';
 import { tenantFilter, canAccessTenantDoc } from '../utils/tenantScope.js';
+import { allocatePendingOrdersForProduct } from '../services/allocationService.js';
+import { emitStockEvent, emitBosUpdate } from '../services/realtimeService.js';
 
 const router = express.Router();
 
@@ -95,6 +97,12 @@ router.post('/adjust', isAdminOrManager, [
         message: 'Stock quantity cannot be negative'
       });
     }
+    if (newStock < Number(product.reservedQuantity || 0)) {
+      return res.status(HTTP_STATUS.BAD_REQUEST).json({
+        success: false,
+        message: `Cannot reduce stock below reserved quantity (${product.reservedQuantity})`
+      });
+    }
 
     product.stockQuantity = newStock;
     await product.save();
@@ -107,9 +115,26 @@ router.post('/adjust', isAdminOrManager, [
       quantityChanged: quantity,
       previousStock,
       newStock,
+      allocationAction: quantity > 0 ? 'RESTOCK' : 'NONE',
       performedBy: req.user._id,
       notes
     });
+
+    if (quantity > 0) {
+      await allocatePendingOrdersForProduct({
+        productId: product._id,
+        tenantId: product.tenant_id,
+      });
+    }
+
+    emitStockEvent(product.tenant_id, {
+      productId: String(product._id),
+      sku: product.sku,
+      stockQuantity: product.stockQuantity,
+      reservedQuantity: product.reservedQuantity,
+      availableQuantity: Math.max(0, Number(product.stockQuantity || 0) - Number(product.reservedQuantity || 0)),
+    });
+    emitBosUpdate(product.tenant_id, { reason: 'inventory_adjusted', productId: String(product._id) });
 
     const populatedLog = await InventoryLog.findById(log._id)
       .populate('productId', 'name sku')

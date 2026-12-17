@@ -1,4 +1,5 @@
 import SalesmanVisit from '../models/SalesmanVisit.js';
+import GeofenceAuditLog from '../models/GeofenceAuditLog.js';
 import {
   loadActiveReceivablesLedger,
   enrichReceivablesForUI,
@@ -6,6 +7,102 @@ import {
 import { calculateDistanceMeters } from './fieldAgent/fieldAgentLifecycle.js';
 
 export const SALESMAN_GEOFENCE_RADIUS_METERS = 500;
+
+/**
+ * Resolve effective GPS check-in radius in meters deterministically:
+ * 1. Salesman-specific override
+ * 2. Dealer-specific override
+ * 3. Company-level default
+ * 4. Global fallback (500 m)
+ *
+ * Mandatory Company security restrictions (maxCheckInRadiusMeters / minCheckInRadiusMeters)
+ * cannot be bypassed by any Salesman or Dealer override.
+ */
+export function resolveEffectiveGeofenceRadius({ dealer = null, salesman = null, company = null } = {}) {
+  let candidate = SALESMAN_GEOFENCE_RADIUS_METERS;
+  let appliedLevel = 'DEFAULT';
+
+  const salesmanRadius = Number(salesman?.checkInRadiusMeters);
+  const dealerRadius = Number(dealer?.checkInRadiusMeters);
+  const companyRadius = Number(company?.defaultCheckInRadiusMeters);
+
+  if (Number.isFinite(salesmanRadius) && salesmanRadius > 0) {
+    candidate = salesmanRadius;
+    appliedLevel = 'SALESMAN';
+  } else if (Number.isFinite(dealerRadius) && dealerRadius > 0) {
+    candidate = dealerRadius;
+    appliedLevel = 'DEALER';
+  } else if (Number.isFinite(companyRadius) && companyRadius > 0) {
+    candidate = companyRadius;
+    appliedLevel = 'COMPANY';
+  }
+
+  const companyMax = Number(company?.maxCheckInRadiusMeters);
+  const companyMin = Number(company?.minCheckInRadiusMeters);
+  let effective = candidate;
+  let cappedByCompanyRestriction = false;
+  let restrictionReason = null;
+
+  if (Number.isFinite(companyMax) && companyMax > 0 && effective > companyMax) {
+    effective = companyMax;
+    cappedByCompanyRestriction = true;
+    restrictionReason = 'CAPPED_BY_COMPANY_MAX';
+  }
+  if (Number.isFinite(companyMin) && companyMin > 0 && effective < companyMin) {
+    effective = companyMin;
+    cappedByCompanyRestriction = true;
+    restrictionReason = 'RAISED_TO_COMPANY_MIN';
+  }
+
+  return {
+    radiusMeters: effective,
+    requestedRadiusMeters: candidate,
+    source: appliedLevel,
+    appliedLevel,
+    configVersion: Number(company?.geofenceConfigVersion || 1),
+    companyMaxRadiusMeters: Number.isFinite(companyMax) && companyMax > 0 ? companyMax : null,
+    companyMinRadiusMeters: Number.isFinite(companyMin) && companyMin > 0 ? companyMin : null,
+    cappedByCompanyRestriction,
+    restrictionReason,
+  };
+}
+
+/**
+ * Validate a proposed Salesman or Dealer override against mandatory Company security bounds.
+ */
+export function validateOverrideAgainstCompanyPolicy({ radiusMeters, company = null } = {}) {
+  const num = Number(radiusMeters);
+  if (!Number.isFinite(num) || num < 10 || num > 50000) {
+    return {
+      ok: false,
+      message: 'Radius must be between 10 and 50,000 meters.',
+    };
+  }
+  const companyMax = Number(company?.maxCheckInRadiusMeters);
+  if (Number.isFinite(companyMax) && companyMax > 0 && num > companyMax) {
+    return {
+      ok: false,
+      message: `Override (${num}m) cannot exceed the company mandatory maximum security limit of ${companyMax}m.`,
+    };
+  }
+  const companyMin = Number(company?.minCheckInRadiusMeters);
+  if (Number.isFinite(companyMin) && companyMin > 0 && num < companyMin) {
+    return {
+      ok: false,
+      message: `Override (${num}m) cannot be below the company minimum security radius of ${companyMin}m.`,
+    };
+  }
+  return { ok: true, radiusMeters: Math.round(num) };
+}
+
+export async function recordGeofenceAudit(entry = {}) {
+  try {
+    return await GeofenceAuditLog.create(entry);
+  } catch (err) {
+    console.warn('GeofenceAuditLog write skipped:', err.message);
+    return null;
+  }
+}
 
 export function filterShopsForSalesman(shops = [], user = null) {
   if (!user || user.role !== 'salesman') return shops;
@@ -82,13 +179,19 @@ export function evaluateSalesmanGeofence({
   salesmanLocation,
   shopLocation,
   accuracyMeters = 0,
+  radiusMeters = SALESMAN_GEOFENCE_RADIUS_METERS,
 }) {
+  const effectiveRadius =
+    Number.isFinite(Number(radiusMeters)) && Number(radiusMeters) > 0
+      ? Number(radiusMeters)
+      : SALESMAN_GEOFENCE_RADIUS_METERS;
+
   if (!Number.isFinite(accuracyMeters) || accuracyMeters < 0) {
     return {
       allowed: false,
       outcome: 'REJECTED_INVALID_ACCURACY',
       distanceMeters: null,
-      radiusMeters: SALESMAN_GEOFENCE_RADIUS_METERS,
+      radiusMeters: effectiveRadius,
     };
   }
 
@@ -100,19 +203,23 @@ export function evaluateSalesmanGeofence({
       allowed: false,
       outcome: 'REJECTED_INVALID_COORDINATES',
       distanceMeters: null,
-      radiusMeters: SALESMAN_GEOFENCE_RADIUS_METERS,
+      radiusMeters: effectiveRadius,
     };
   }
 
   const roundedDistance = Math.round(distanceMeters * 100) / 100;
-  const allowed = roundedDistance <= SALESMAN_GEOFENCE_RADIUS_METERS;
+  const allowed = roundedDistance <= effectiveRadius;
 
   return {
     allowed,
-    outcome: allowed ? 'CHECK_IN_CONFIRMED' : 'OUTSIDE_500M_RADIUS',
+    outcome: allowed
+      ? 'CHECK_IN_CONFIRMED'
+      : effectiveRadius === SALESMAN_GEOFENCE_RADIUS_METERS
+        ? 'OUTSIDE_500M_RADIUS'
+        : 'OUTSIDE_GEOFENCE_RADIUS',
     distanceMeters: roundedDistance,
     accuracyMeters,
-    radiusMeters: SALESMAN_GEOFENCE_RADIUS_METERS,
+    radiusMeters: effectiveRadius,
     evaluatedAt: new Date().toISOString(),
   };
 }

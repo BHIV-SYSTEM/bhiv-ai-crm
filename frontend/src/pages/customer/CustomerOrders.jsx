@@ -9,6 +9,7 @@ import Button from '@/components/common/ui/Button';
 import Card from '@/components/common/ui/Card';
 import Badge from '@/components/common/ui/Badge';
 import { orderAPI } from '@/services/api/orderAPI';
+import { useRealtimeEvent } from '@/services/realtimeClient';
 
 const CART_STORAGE_KEY = 'setu.customer.cart.v1';
 
@@ -201,6 +202,14 @@ const CustomerOrders = () => {
   useEffect(() => {
     fetchOrders();
   }, [fetchOrders]);
+
+  useRealtimeEvent(
+    ['order:created', 'order:status_changed', 'order:allocated'],
+    useCallback(() => {
+      fetchOrders();
+      if (openTracking) loadTracking(openTracking);
+    }, [fetchOrders, openTracking]) // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   const loadTracking = useCallback(async (orderId) => {
     try {

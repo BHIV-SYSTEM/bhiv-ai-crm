@@ -35,7 +35,7 @@ const restockRequestSchema = new mongoose.Schema({
   },
   supplierEmail: {
     type: String,
-    required: true,
+    default: '',
     trim: true
   },
   supplierName: {

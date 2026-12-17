@@ -4,7 +4,7 @@ import Product from '../models/Product.js';
 import { protect } from '../middleware/auth.js';
 import { isAdminOrManager } from '../middleware/authorize.js';
 import { validate } from '../middleware/validate.js';
-import { HTTP_STATUS } from '../config/constants.js';
+import { HTTP_STATUS, isBuyerRole } from '../config/constants.js';
 import { tenantFilter, resolveRequestTenantId, canAccessTenantDoc } from '../utils/tenantScope.js';
 
 const router = express.Router();
@@ -62,7 +62,7 @@ router.get('/', async (req, res) => {
 
     const total = await Product.countDocuments(query);
 
-    const isCustomer = req.user.role === 'customer';
+    const isCustomer = isBuyerRole(req.user.role);
     const payload = isCustomer ? products.map(toCustomerProduct) : products;
 
     res.json({
@@ -158,7 +158,7 @@ router.get('/:id', async (req, res) => {
 
     res.json({
       success: true,
-      data: { product: req.user.role === 'customer' ? toCustomerProduct(product) : product }
+      data: { product: isBuyerRole(req.user.role) ? toCustomerProduct(product) : product }
     });
   } catch (error) {
     res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Package,
   Truck,
@@ -15,6 +15,9 @@ import {
   Boxes,
   X,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import {
@@ -33,9 +36,9 @@ import {
   Cell,
 } from 'recharts';
 import Card, { CardHeader, CardTitle, CardContent } from '../components/common/ui/Card';
+import { useRealtimeEvent } from '../services/realtimeClient';
 import Button from '../components/common/ui/Button';
 import Badge from '../components/common/ui/Badge';
-import MetricCard from '../components/common/charts/MetricCard';
 import {
   Table,
   TableHeader,
@@ -50,8 +53,17 @@ import { productAPI } from '../services/api/productAPI';
 import { restockAPI } from '../services/api/restockAPI';
 import { logisticsAPI } from '../services/api/logisticsAPI';
 import { inventoryAPI } from '../services/api/inventoryAPI';
+import { formatINR } from '../utils/storeTransactionHelper';
 
 const COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444', '#06b6d4'];
+
+const IN_TRANSIT_STATUSES = [
+  'PENDING_PICKUP',
+  'PICKED_UP',
+  'IN_TRANSIT',
+  'DISPATCHED',
+  'OUT_FOR_DELIVERY',
+];
 
 const CHART_TOOLTIP_STYLE = {
   backgroundColor: 'hsl(var(--card))',
@@ -89,6 +101,8 @@ export const Logistics = () => {
 
   const [orderSearch, setOrderSearch] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState('ALL');
+  const [orderPage, setOrderPage] = useState(1);
+  const [orderPageSize, setOrderPageSize] = useState(15);
   const [shipmentSearch, setShipmentSearch] = useState('');
 
   const fetchAllData = useCallback(async (isSilent = false) => {
@@ -103,11 +117,11 @@ export const Logistics = () => {
         shipmentsRes,
         restockRes,
       ] = await Promise.allSettled([
-        orderAPI.getOrders({ limit: 100 }),
+        orderAPI.getOrders({ limit: 150 }),
         productAPI.getProducts({ limit: 1000, bustCache: true }),
         inventoryAPI.getInventoryLogs({ limit: 500 }),
         logisticsAPI.getShipments(),
-        restockAPI.getRestockRequests({ limit: 20 }),
+        restockAPI.getRestockRequests({ limit: 50 }),
       ]);
 
       if (ordersRes.status === 'fulfilled') {
@@ -135,6 +149,7 @@ export const Logistics = () => {
             productId: p._id,
             ProductID: p.name || p.sku,
             CurrentStock: p.stockQuantity || 0,
+            ReservedStock: p.reservedQuantity || 0,
           }))
         );
       }
@@ -175,9 +190,22 @@ export const Logistics = () => {
     return () => clearInterval(interval);
   }, [fetchAllData]);
 
+  useEffect(() => {
+    setOrderPage(1);
+  }, [orderSearch, orderStatusFilter, orderPageSize]);
+
+  // Real-time Socket.IO push updates for live orders & stock changes
+  useRealtimeEvent(
+    ['order:created', 'order:status_changed', 'order:allocated', 'stock:updated'],
+    useCallback(() => {
+      fetchAllData(true);
+    }, [fetchAllData])
+  );
+
   const getStatusVariant = (status) => {
     const variants = {
       PLACED: 'warning',
+      ON_HOLD: 'destructive',
       PROCESSING: 'warning',
       DISPATCHED: 'info',
       PENDING_PICKUP: 'warning',
@@ -188,6 +216,13 @@ export const Logistics = () => {
       CANCELLED: 'destructive',
     };
     return variants[String(status || '').toUpperCase()] || 'default';
+  };
+
+  const getAllocationVariant = (alloc) => {
+    if (alloc === 'FULLY_ALLOCATED') return 'success';
+    if (alloc === 'PARTIALLY_ALLOCATED') return 'warning';
+    if (alloc === 'ON_HOLD') return 'destructive';
+    return 'secondary';
   };
 
   const getRestockStatusVariant = (status) => {
@@ -264,6 +299,42 @@ export const Logistics = () => {
     }
   };
 
+  const filteredOrders = useMemo(() => {
+    const q = orderSearch.trim().toLowerCase();
+    return orders.filter((o) => {
+      const matchesStatus =
+        orderStatusFilter === 'ALL' ||
+        String(o.status || '').toUpperCase() === orderStatusFilter;
+      const matchesSearch =
+        !q ||
+        (o.orderNumber || '').toLowerCase().includes(q) ||
+        (o.customerId?.name || '').toLowerCase().includes(q) ||
+        (o.customerId?.email || '').toLowerCase().includes(q) ||
+        (o.dealerId?.shopName || '').toLowerCase().includes(q);
+      return matchesStatus && matchesSearch;
+    });
+  }, [orders, orderSearch, orderStatusFilter]);
+
+  const totalOrderPages = Math.max(1, Math.ceil(filteredOrders.length / orderPageSize));
+  const safeOrderPage = Math.min(orderPage, totalOrderPages);
+  const paginatedOrders = useMemo(() => {
+    const start = (safeOrderPage - 1) * orderPageSize;
+    return filteredOrders.slice(start, start + orderPageSize);
+  }, [filteredOrders, safeOrderPage, orderPageSize]);
+
+  const filteredShipments = useMemo(() => {
+    const q = shipmentSearch.trim().toLowerCase();
+    if (!q) return shipments;
+    return shipments.filter(
+      (s) =>
+        (s.shipment_id || '').toLowerCase().includes(q) ||
+        (s.order_id || '').toLowerCase().includes(q) ||
+        (s.tracking_number || '').toLowerCase().includes(q) ||
+        (s.courier_name || '').toLowerCase().includes(q) ||
+        (s.destination || '').toLowerCase().includes(q)
+    );
+  }, [shipments, shipmentSearch]);
+
   const handleExportShipmentsCSV = () => {
     if (filteredShipments.length === 0) {
       toast('No shipments to export');
@@ -286,32 +357,33 @@ export const Logistics = () => {
     toast.success(`Exported ${filteredShipments.length} shipment(s) to CSV`);
   };
 
-  const inTransitStatuses = [
-    'PENDING_PICKUP',
-    'PICKED_UP',
-    'IN_TRANSIT',
-    'DISPATCHED',
-    'OUT_FOR_DELIVERY',
-  ];
-
-  const overviewMetrics = useMemo(
-    () => ({
+  const overviewMetrics = useMemo(() => {
+    const processingOrders = orders.filter(
+      (o) => o.status === 'PLACED' || o.status === 'Processing'
+    ).length;
+    const onHoldOrders = orders.filter((o) => o.status === 'ON_HOLD').length;
+    const inTransitShipments = shipments.filter((s) =>
+      IN_TRANSIT_STATUSES.includes(String(s.status || '').toUpperCase())
+    ).length;
+    const totalInventory = inventoryData.reduce(
+      (sum, item) => sum + (item.CurrentStock || item.current_stock || 0),
+      0
+    );
+    const totalReserved = inventoryData.reduce(
+      (sum, item) => sum + (item.ReservedStock || 0),
+      0
+    );
+    return {
       totalOrders: orders.length,
       totalShipments: shipments.length,
-      processingOrders: orders.filter(
-        (o) => o.status === 'PLACED' || o.status === 'Processing'
-      ).length,
-      inTransitShipments: shipments.filter((s) =>
-        inTransitStatuses.includes(String(s.status || '').toUpperCase())
-      ).length,
-      totalInventory: inventoryData.reduce(
-        (sum, item) => sum + (item.CurrentStock || item.current_stock || 0),
-        0
-      ),
+      processingOrders,
+      onHoldOrders,
+      inTransitShipments,
+      totalInventory,
+      totalReserved,
       agentActions: agentActivity.length,
-    }),
-    [orders, shipments, inventoryData, agentActivity]
-  );
+    };
+  }, [orders, shipments, inventoryData, agentActivity]);
 
   const ordersTrendData = useMemo(() => {
     const last7Days = [];
@@ -350,6 +422,10 @@ export const Logistics = () => {
           value: orders.filter(
             (o) => o.status === 'PLACED' || o.Status === 'Placed' || o.status === 'Processing'
           ).length,
+        },
+        {
+          name: 'On Hold',
+          value: orders.filter((o) => o.status === 'ON_HOLD').length,
         },
         {
           name: 'Dispatched',
@@ -426,40 +502,69 @@ export const Logistics = () => {
     });
   }, [inventoryData, inventoryLogs]);
 
-  const filteredOrders = useMemo(() => {
-    const q = orderSearch.trim().toLowerCase();
-    return orders.filter((o) => {
-      const matchesStatus =
-        orderStatusFilter === 'ALL' ||
-        String(o.status || '').toUpperCase() === orderStatusFilter;
-      const matchesSearch =
-        !q ||
-        (o.orderNumber || '').toLowerCase().includes(q) ||
-        (o.customerId?.name || '').toLowerCase().includes(q) ||
-        (o.customerId?.email || '').toLowerCase().includes(q);
-      return matchesStatus && matchesSearch;
-    });
-  }, [orders, orderSearch, orderStatusFilter]);
-
-  const filteredShipments = useMemo(() => {
-    const q = shipmentSearch.trim().toLowerCase();
-    if (!q) return shipments;
-    return shipments.filter(
-      (s) =>
-        (s.shipment_id || '').toLowerCase().includes(q) ||
-        (s.order_id || '').toLowerCase().includes(q) ||
-        (s.tracking_number || '').toLowerCase().includes(q) ||
-        (s.courier_name || '').toLowerCase().includes(q) ||
-        (s.destination || '').toLowerCase().includes(q)
-    );
-  }, [shipments, shipmentSearch]);
-
   const tabs = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'orders', label: 'Orders', icon: Package, count: orders.length },
     { id: 'shipments', label: 'Shipments', icon: Truck, count: shipments.length },
     { id: 'inventory', label: 'Inventory', icon: Boxes, count: inventoryData.length },
     { id: 'agents', label: 'Agents', icon: Bot, count: agentActivity.length },
+  ];
+
+  const kpiStrip = [
+    {
+      label: 'Total Orders',
+      value: overviewMetrics.totalOrders.toLocaleString(),
+      sub: `${overviewMetrics.onHoldOrders} on hold`,
+      icon: Package,
+      iconCls: 'bg-blue-500/15 border-blue-500/30 text-blue-500',
+      valueCls: 'text-foreground',
+      tab: 'orders',
+    },
+    {
+      label: 'Pending Dispatch',
+      value: overviewMetrics.processingOrders.toLocaleString(),
+      sub: 'Ready for dispatch',
+      icon: Clock,
+      iconCls: 'bg-amber-500/15 border-amber-500/30 text-amber-500',
+      valueCls: overviewMetrics.processingOrders > 0 ? 'text-amber-500' : 'text-foreground',
+      tab: 'orders',
+    },
+    {
+      label: 'Total Shipments',
+      value: overviewMetrics.totalShipments.toLocaleString(),
+      sub: 'Active courier records',
+      icon: Truck,
+      iconCls: 'bg-indigo-500/15 border-indigo-500/30 text-indigo-400',
+      valueCls: 'text-foreground',
+      tab: 'shipments',
+    },
+    {
+      label: 'In Transit',
+      value: overviewMetrics.inTransitShipments.toLocaleString(),
+      sub: 'Out for delivery / transit',
+      icon: Activity,
+      iconCls: 'bg-cyan-500/15 border-cyan-500/30 text-cyan-400',
+      valueCls: 'text-cyan-400',
+      tab: 'shipments',
+    },
+    {
+      label: 'Stock On Hand',
+      value: overviewMetrics.totalInventory.toLocaleString(),
+      sub: `Reserved: ${overviewMetrics.totalReserved.toLocaleString()} units`,
+      icon: Boxes,
+      iconCls: 'bg-emerald-500/15 border-emerald-500/30 text-emerald-500',
+      valueCls: 'text-emerald-500',
+      tab: 'inventory',
+    },
+    {
+      label: 'Restock Actions',
+      value: overviewMetrics.agentActions.toLocaleString(),
+      sub: `${lowStockProducts.length} SKUs low stock`,
+      icon: Bot,
+      iconCls: 'bg-purple-500/15 border-purple-500/30 text-purple-400',
+      valueCls: 'text-foreground',
+      tab: 'agents',
+    },
   ];
 
   if (initialLoading) {
@@ -473,7 +578,7 @@ export const Logistics = () => {
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Unified Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-border/80">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-2xl sm:text-3xl font-heading font-bold tracking-tight">
@@ -484,21 +589,53 @@ export const Logistics = () => {
               Live Pipeline
             </span>
           </div>
-          <p className="text-sm text-muted-foreground mt-1">
-            Monitor fulfillment orders, courier shipments, stock thresholds, and automation agents
+          <p className="text-xs sm:text-sm text-muted-foreground mt-1">
+            Real-time order allocation, dispatch queue, courier tracking, stock thresholds, and procurement agents
           </p>
         </div>
 
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => fetchAllData(true)}
-          disabled={refreshing}
-          className="gap-1.5 self-start sm:self-auto"
-        >
-          <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
-          Sync Data
-        </Button>
+        <div className="flex items-center gap-2 shrink-0">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => fetchAllData(true)}
+            disabled={refreshing}
+            className="h-9 gap-1.5 whitespace-nowrap"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            Sync Data
+          </Button>
+        </div>
+      </div>
+
+      {/* Executive KPI Strip */}
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3.5">
+        {kpiStrip.map((kpi) => {
+          const Icon = kpi.icon;
+          return (
+            <button
+              key={kpi.label}
+              type="button"
+              onClick={() => setActiveTab(kpi.tab)}
+              className="text-left rounded-xl border border-border/80 bg-card hover:border-primary/40 hover:shadow-md transition-all p-4 flex flex-col justify-between gap-2.5"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground leading-snug">
+                  {kpi.label}
+                </span>
+                <div className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${kpi.iconCls}`}>
+                  <Icon className="w-4 h-4" />
+                </div>
+              </div>
+              <div>
+                <p className={`text-2xl font-bold font-heading tracking-tight ${kpi.valueCls}`}>
+                  {kpi.value}
+                </p>
+                <p className="text-[11px] text-muted-foreground mt-0.5 truncate">{kpi.sub}</p>
+              </div>
+            </button>
+          );
+        })}
       </div>
 
       {/* Unified Tab Bar */}
@@ -538,48 +675,9 @@ export const Logistics = () => {
       {/* ================= TAB 1: OVERVIEW ================= */}
       {activeTab === 'overview' && (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <MetricCard
-              title="Total Orders"
-              value={overviewMetrics.totalOrders}
-              icon={Package}
-              variant="primary"
-            />
-            <MetricCard
-              title="Total Shipments"
-              value={overviewMetrics.totalShipments}
-              icon={Truck}
-              variant="info"
-            />
-            <MetricCard
-              title="Pending Dispatch"
-              value={overviewMetrics.processingOrders}
-              icon={Activity}
-              variant="warning"
-            />
-            <MetricCard
-              title="In Transit"
-              value={overviewMetrics.inTransitShipments}
-              icon={Truck}
-              variant="info"
-            />
-            <MetricCard
-              title="Total Stock Units"
-              value={overviewMetrics.totalInventory}
-              icon={BarChart3}
-              variant="success"
-            />
-            <MetricCard
-              title="Restock Actions"
-              value={overviewMetrics.agentActions}
-              icon={Bot}
-              variant="accent"
-            />
-          </div>
-
           {/* Low Stock Products Table */}
-          <Card className="border-border/80 overflow-hidden">
-            <CardHeader className="px-5 py-4 border-b border-border/70 flex flex-row items-center justify-between">
+          <Card className="!p-0 border-border/80 overflow-hidden">
+            <CardHeader className="px-5 py-3.5 border-b border-border/70 !mb-0 !pb-3.5 flex flex-row items-center justify-between gap-2">
               <CardTitle className="text-base font-heading font-bold flex items-center gap-2">
                 <AlertCircle className="h-4 w-4 text-amber-500" />
                 Low Stock Alert Products
@@ -590,48 +688,47 @@ export const Logistics = () => {
                   : 'All Healthy'}
               </Badge>
             </CardHeader>
-            <CardContent className="p-0">
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow className="bg-muted/30">
-                      <TableHead className="pl-5">Product</TableHead>
-                      <TableHead>SKU</TableHead>
-                      <TableHead>Stock</TableHead>
-                      <TableHead>Min Threshold</TableHead>
-                      <TableHead>Supplier Email</TableHead>
-                      <TableHead className="pr-5 text-right">Status</TableHead>
+            <CardContent className="!p-0">
+              <Table className="table-fixed w-full">
+                <TableHeader>
+                  <TableRow className="bg-muted/30">
+                    <TableHead className="pl-5 w-[34%]">Product &amp; SKU</TableHead>
+                    <TableHead className="w-[12%]">Stock</TableHead>
+                    <TableHead className="w-[14%]">Min Threshold</TableHead>
+                    <TableHead className="w-[28%]">Supplier Email</TableHead>
+                    <TableHead className="pr-5 text-right w-[12%]">Status</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {lowStockProducts.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={5} className="text-center text-muted-foreground py-8 text-xs">
+                        <CheckCircle2 className="h-6 w-6 text-emerald-500/70 mx-auto mb-1.5" />
+                        No low stock products right now.
+                      </TableCell>
                     </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {lowStockProducts.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={6} className="text-center text-muted-foreground py-8 text-xs">
-                          <CheckCircle2 className="h-6 w-6 text-emerald-500/70 mx-auto mb-1.5" />
-                          No low stock products right now.
+                  ) : (
+                    lowStockProducts.slice(0, 10).map((p) => (
+                      <TableRow key={p._id || p.sku} className="hover:bg-muted/20">
+                        <TableCell className="pl-5">
+                          <p className="font-semibold text-xs truncate" title={p.name}>{p.name}</p>
+                          <p className="font-mono text-[11px] text-muted-foreground truncate">{p.sku}</p>
+                        </TableCell>
+                        <TableCell className="font-mono text-xs font-bold text-amber-500">
+                          {p.stockQuantity ?? 0}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs">{p.minThreshold ?? 0}</TableCell>
+                        <TableCell className="text-xs text-muted-foreground truncate" title={p.supplier?.email || ''}>
+                          {p.supplier?.email || '—'}
+                        </TableCell>
+                        <TableCell className="pr-5 text-right">
+                          <Badge variant="warning">LOW</Badge>
                         </TableCell>
                       </TableRow>
-                    ) : (
-                      lowStockProducts.slice(0, 10).map((p) => (
-                        <TableRow key={p._id || p.sku} className="hover:bg-muted/20">
-                          <TableCell className="pl-5 font-semibold text-sm">{p.name}</TableCell>
-                          <TableCell className="font-mono text-xs text-muted-foreground">{p.sku}</TableCell>
-                          <TableCell className="font-mono text-xs font-bold text-amber-500">
-                            {p.stockQuantity ?? 0}
-                          </TableCell>
-                          <TableCell className="font-mono text-xs">{p.minThreshold ?? 0}</TableCell>
-                          <TableCell className="max-w-xs truncate text-xs text-muted-foreground">
-                            {p.supplier?.email || '—'}
-                          </TableCell>
-                          <TableCell className="pr-5 text-right">
-                            <Badge variant="warning">LOW</Badge>
-                          </TableCell>
-                        </TableRow>
-                      ))
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
             </CardContent>
           </Card>
 
@@ -784,25 +881,26 @@ export const Logistics = () => {
 
       {/* ================= TAB 2: ORDERS ================= */}
       {activeTab === 'orders' && (
-        <Card className="border-border/80 overflow-hidden">
-          <CardHeader className="px-5 py-4 border-b border-border/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <Card className="!p-0 border-border/80 overflow-hidden">
+          <CardHeader className="px-5 py-3.5 border-b border-border/70 !mb-0 !pb-3.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
             <div>
-              <CardTitle className="text-base font-heading font-bold">
+              <CardTitle className="text-base font-heading font-bold flex items-center gap-2">
+                <Package className="h-4 w-4 text-primary" />
                 Order Fulfillment Queue ({filteredOrders.length})
               </CardTitle>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Dispatch placed orders and monitor customer fulfillment
+                Live orders, inventory allocation status, and one-click dispatch
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <div className="relative">
+              <div className="relative flex-1 sm:flex-initial">
                 <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={orderSearch}
                   onChange={(e) => setOrderSearch(e.target.value)}
-                  placeholder="Search order # or customer..."
-                  className="h-9 pl-8 pr-7 rounded-lg border border-input bg-background text-xs focus:outline-none focus:ring-2 focus:ring-ring w-52"
+                  placeholder="Search order #, dealer, customer..."
+                  className="h-9 pl-8 pr-7 rounded-lg border border-input bg-background text-xs focus:outline-none focus:ring-2 focus:ring-ring w-full sm:w-56"
                 />
                 {orderSearch && (
                   <button
@@ -817,63 +915,84 @@ export const Logistics = () => {
               <select
                 value={orderStatusFilter}
                 onChange={(e) => setOrderStatusFilter(e.target.value)}
-                className="h-9 px-3 rounded-lg border border-input bg-background text-xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-ring"
+                className="h-9 px-3 rounded-lg border border-input bg-background text-xs font-medium cursor-pointer focus:outline-none focus:ring-2 focus:ring-ring"
               >
                 <option value="ALL">All Statuses</option>
                 <option value="PLACED">Placed</option>
+                <option value="ON_HOLD">On Hold</option>
                 <option value="DISPATCHED">Dispatched</option>
                 <option value="DELIVERED">Delivered</option>
               </select>
+              <select
+                value={orderPageSize}
+                onChange={(e) => setOrderPageSize(Number(e.target.value))}
+                className="h-9 px-2.5 rounded-lg border border-input bg-background text-xs cursor-pointer"
+                aria-label="Orders per page"
+              >
+                <option value={15}>15 / page</option>
+                <option value={25}>25 / page</option>
+                <option value={50}>50 / page</option>
+              </select>
             </div>
           </CardHeader>
-          <CardContent className="p-0">
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow className="bg-muted/30">
-                    <TableHead className="pl-5">Order #</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Customer</TableHead>
-                    <TableHead>Items</TableHead>
-                    <TableHead className="text-right">Total</TableHead>
-                    <TableHead>Placed At</TableHead>
-                    <TableHead className="text-right pr-5">Action</TableHead>
+          <CardContent className="!p-0">
+            <Table className="table-fixed w-full">
+              <TableHeader>
+                <TableRow className="bg-muted/30">
+                  <TableHead className="pl-5 w-[18%]">Order &amp; Date</TableHead>
+                  <TableHead className="w-[23%]">Dealer / Customer</TableHead>
+                  <TableHead className="w-[20%]">Status &amp; Allocation</TableHead>
+                  <TableHead className="w-[17%]">Items</TableHead>
+                  <TableHead className="text-right w-[11%]">Total</TableHead>
+                  <TableHead className="text-right pr-5 w-[11%]">Action</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {paginatedOrders.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={6} className="text-center py-10 text-xs text-muted-foreground">
+                      No orders match your filter.
+                    </TableCell>
                   </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredOrders.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={7} className="text-center py-10 text-xs text-muted-foreground">
-                        No orders match your filter.
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    filteredOrders.map((order) => (
+                ) : (
+                  paginatedOrders.map((order) => {
+                    const itemsText = (order.items || []).map((it) => `${it.sku}×${it.quantity}`).join(', ');
+                    const buyerName =
+                      order.dealerId?.shopName ||
+                      order.customerId?.shopDetails?.shopName ||
+                      order.customerId?.name ||
+                      'Customer';
+                    return (
                       <TableRow key={order._id} className="hover:bg-muted/20">
-                        <TableCell className="pl-5 font-mono font-semibold text-xs">
-                          {order.orderNumber}
+                        <TableCell className="pl-5">
+                          <p className="font-mono font-semibold text-xs truncate" title={order.orderNumber}>
+                            {order.orderNumber}
+                          </p>
+                          <p className="text-[11px] text-muted-foreground truncate">
+                            {formatDateTime(order.tracking?.placedAt || order.createdAt)}
+                          </p>
                         </TableCell>
                         <TableCell>
-                          <Badge variant={getStatusVariant(order.status)}>{order.status}</Badge>
+                          <p className="font-semibold text-xs truncate" title={buyerName}>
+                            {buyerName}
+                          </p>
+                          <p className="text-[11px] text-muted-foreground truncate" title={order.customerId?.email || ''}>
+                            {order.customerId?.email || '—'}
+                          </p>
                         </TableCell>
                         <TableCell>
-                          <div className="flex flex-col">
-                            <span className="font-medium text-sm">
-                              {order.customerId?.name || 'Customer'}
-                            </span>
-                            <span className="text-xs text-muted-foreground">
-                              {order.customerId?.email || ''}
-                            </span>
+                          <div className="flex flex-col items-start gap-1">
+                            <Badge variant={getStatusVariant(order.status)}>{order.status}</Badge>
+                            <Badge variant={getAllocationVariant(order.allocationStatus)} className="text-[10px]">
+                              {order.allocationStatus || 'FULLY_ALLOCATED'}
+                            </Badge>
                           </div>
                         </TableCell>
-                        <TableCell className="max-w-xs truncate text-xs text-muted-foreground">
-                          {(order.items || []).map((it) => `${it.sku}×${it.quantity}`).join(', ')}
+                        <TableCell className="text-xs text-muted-foreground truncate" title={itemsText}>
+                          {itemsText || '—'}
                         </TableCell>
-                        <TableCell className="text-right font-mono font-semibold text-xs">
-                          ₹{Number(order.totalAmount || 0).toLocaleString('en-IN')}
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
-                          {formatDateTime(order.tracking?.placedAt || order.createdAt)}
+                        <TableCell className="text-right font-mono font-semibold text-xs whitespace-nowrap">
+                          {formatINR(order.totalAmount || 0)}
                         </TableCell>
                         <TableCell className="text-right pr-5">
                           {order.status === 'PLACED' ? (
@@ -881,30 +1000,63 @@ export const Logistics = () => {
                               size="sm"
                               disabled={dispatchingId === order._id}
                               onClick={() => handleDispatchOrder(order._id)}
-                              className="h-7 text-xs"
+                              className="h-7 px-2.5 text-xs whitespace-nowrap"
                             >
-                              {dispatchingId === order._id ? 'Dispatching...' : 'Dispatch'}
+                              {dispatchingId === order._id ? '...' : 'Dispatch'}
                             </Button>
                           ) : (
                             <span className="text-xs text-muted-foreground">—</span>
                           )}
                         </TableCell>
                       </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
-            </div>
+                    );
+                  })
+                )}
+              </TableBody>
+            </Table>
+
+            {filteredOrders.length > orderPageSize && (
+              <div className="px-5 py-3 border-t border-border/60 flex items-center justify-between gap-2 text-xs text-muted-foreground bg-muted/15">
+                <span>
+                  Showing {(safeOrderPage - 1) * orderPageSize + 1}–
+                  {Math.min(safeOrderPage * orderPageSize, filteredOrders.length)} of {filteredOrders.length} orders
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={safeOrderPage <= 1}
+                    onClick={() => setOrderPage((p) => Math.max(1, p - 1))}
+                    className="h-8 px-2.5"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </Button>
+                  <span className="px-2 font-semibold text-foreground">
+                    Page {safeOrderPage} / {totalOrderPages}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={safeOrderPage >= totalOrderPages}
+                    onClick={() => setOrderPage((p) => Math.min(totalOrderPages, p + 1))}
+                    className="h-8 px-2.5"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </Button>
+                </div>
+              </div>
+            )}
           </CardContent>
         </Card>
       )}
 
       {/* ================= TAB 3: SHIPMENTS ================= */}
       {activeTab === 'shipments' && (
-        <Card className="border-border/80 overflow-hidden">
-          <CardHeader className="px-5 py-4 border-b border-border/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <Card className="!p-0 border-border/80 overflow-hidden">
+          <CardHeader className="px-5 py-3.5 border-b border-border/70 !mb-0 !pb-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
-              <CardTitle className="text-base font-heading font-bold">
+              <CardTitle className="text-base font-heading font-bold flex items-center gap-2">
+                <Truck className="h-4 w-4 text-primary" />
                 Shipment Tracking ({filteredShipments.length})
               </CardTitle>
               <p className="text-xs text-muted-foreground mt-0.5">
@@ -931,61 +1083,63 @@ export const Logistics = () => {
                   </button>
                 )}
               </div>
-              <Button variant="outline" size="sm" onClick={handleExportShipmentsCSV} className="h-9 text-xs gap-1.5">
+              <Button variant="outline" size="sm" onClick={handleExportShipmentsCSV} className="h-9 text-xs gap-1.5 whitespace-nowrap">
                 <Download className="h-3.5 w-3.5" />
                 Export CSV
               </Button>
             </div>
           </CardHeader>
-          <CardContent className="p-0">
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow className="bg-muted/30">
-                    <TableHead className="pl-5">Shipment ID</TableHead>
-                    <TableHead>Order #</TableHead>
-                    <TableHead>Courier</TableHead>
-                    <TableHead>Tracking #</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Origin</TableHead>
-                    <TableHead className="pr-5">Destination</TableHead>
+          <CardContent className="!p-0">
+            <Table className="table-fixed w-full">
+              <TableHeader>
+                <TableRow className="bg-muted/30">
+                  <TableHead className="pl-5 w-[21%]">Shipment &amp; Order</TableHead>
+                  <TableHead className="w-[23%]">Courier &amp; Tracking</TableHead>
+                  <TableHead className="w-[14%]">Status</TableHead>
+                  <TableHead className="w-[18%]">Origin</TableHead>
+                  <TableHead className="pr-5 w-[24%]">Destination</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filteredShipments.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={5} className="text-center text-muted-foreground py-10 text-xs">
+                      No shipments yet — shipments appear here once orders are dispatched.
+                    </TableCell>
                   </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredShipments.length === 0 ? (
-                    <TableRow>
-                      <TableCell colSpan={7} className="text-center text-muted-foreground py-10 text-xs">
-                        No shipments yet — shipments appear here once orders are dispatched.
+                ) : (
+                  filteredShipments.map((shipment) => (
+                    <TableRow key={shipment.shipment_id} className="hover:bg-muted/20">
+                      <TableCell className="pl-5">
+                        <p className="font-mono font-semibold text-xs truncate" title={shipment.shipment_id}>
+                          {shipment.shipment_id}
+                        </p>
+                        <p className="font-mono text-[11px] text-muted-foreground truncate" title={shipment.order_id}>
+                          {shipment.order_id}
+                        </p>
+                      </TableCell>
+                      <TableCell>
+                        <p className="text-xs font-medium truncate">
+                          {shipment.courier_name || shipment.courier_id || '—'}
+                        </p>
+                        <p className="font-mono text-[11px] text-blue-500 truncate" title={shipment.tracking_number}>
+                          {shipment.tracking_number}
+                        </p>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant={getStatusVariant(shipment.status)}>{shipment.status}</Badge>
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground truncate" title={shipment.origin || shipment.origin_address || ''}>
+                        {shipment.origin || shipment.origin_address || '—'}
+                      </TableCell>
+                      <TableCell className="pr-5 text-xs text-muted-foreground truncate" title={shipment.destination || ''}>
+                        {shipment.destination || '—'}
                       </TableCell>
                     </TableRow>
-                  ) : (
-                    filteredShipments.map((shipment) => (
-                      <TableRow key={shipment.shipment_id} className="hover:bg-muted/20">
-                        <TableCell className="pl-5 font-mono font-semibold text-xs">
-                          {shipment.shipment_id}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs">{shipment.order_id}</TableCell>
-                        <TableCell className="text-xs">
-                          {shipment.courier_name || shipment.courier_id || '—'}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs text-blue-500">
-                          {shipment.tracking_number}
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant={getStatusVariant(shipment.status)}>{shipment.status}</Badge>
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          {shipment.origin || shipment.origin_address || '—'}
-                        </TableCell>
-                        <TableCell className="pr-5 max-w-xs truncate text-xs text-muted-foreground">
-                          {shipment.destination}
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
-            </div>
+                  ))
+                )}
+              </TableBody>
+            </Table>
           </CardContent>
         </Card>
       )}
@@ -993,8 +1147,8 @@ export const Logistics = () => {
       {/* ================= TAB 4: INVENTORY ================= */}
       {activeTab === 'inventory' && (
         <div className="space-y-6">
-          <Card className="border-border/80 overflow-hidden">
-            <CardHeader className="px-5 py-4 border-b border-border/70 flex flex-row items-center justify-between">
+          <Card className="!p-0 border-border/80 overflow-hidden">
+            <CardHeader className="px-5 py-3.5 border-b border-border/70 !mb-0 !pb-3.5 flex flex-row items-center justify-between gap-2">
               <CardTitle className="text-base font-heading font-bold flex items-center gap-2">
                 <AlertCircle className="h-4 w-4 text-amber-500" />
                 Low Stock Products
@@ -1003,43 +1157,42 @@ export const Logistics = () => {
                 {lowStockProducts.length} Flagged
               </Badge>
             </CardHeader>
-            <CardContent className="p-0">
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow className="bg-muted/30">
-                      <TableHead className="pl-5">Product</TableHead>
-                      <TableHead>SKU</TableHead>
-                      <TableHead>Stock</TableHead>
-                      <TableHead>Min Threshold</TableHead>
-                      <TableHead className="pr-5">Supplier Email</TableHead>
+            <CardContent className="!p-0">
+              <Table className="table-fixed w-full">
+                <TableHeader>
+                  <TableRow className="bg-muted/30">
+                    <TableHead className="pl-5 w-[38%]">Product &amp; SKU</TableHead>
+                    <TableHead className="w-[14%]">Stock</TableHead>
+                    <TableHead className="w-[16%]">Min Threshold</TableHead>
+                    <TableHead className="pr-5 w-[32%]">Supplier Email</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {lowStockProducts.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={4} className="text-center text-muted-foreground py-8 text-xs">
+                        No low stock products.
+                      </TableCell>
                     </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {lowStockProducts.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={5} className="text-center text-muted-foreground py-8 text-xs">
-                          No low stock products.
+                  ) : (
+                    lowStockProducts.slice(0, 10).map((p) => (
+                      <TableRow key={p._id || p.sku} className="hover:bg-muted/20">
+                        <TableCell className="pl-5">
+                          <p className="font-semibold text-xs truncate" title={p.name}>{p.name}</p>
+                          <p className="font-mono text-[11px] text-muted-foreground truncate">{p.sku}</p>
+                        </TableCell>
+                        <TableCell className="font-mono text-xs font-bold text-amber-500">
+                          {p.stockQuantity ?? 0}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs">{p.minThreshold ?? 0}</TableCell>
+                        <TableCell className="pr-5 text-xs text-muted-foreground truncate" title={p.supplier?.email || ''}>
+                          {p.supplier?.email || '—'}
                         </TableCell>
                       </TableRow>
-                    ) : (
-                      lowStockProducts.slice(0, 10).map((p) => (
-                        <TableRow key={p._id || p.sku} className="hover:bg-muted/20">
-                          <TableCell className="pl-5 font-semibold text-sm">{p.name}</TableCell>
-                          <TableCell className="font-mono text-xs text-muted-foreground">{p.sku}</TableCell>
-                          <TableCell className="font-mono text-xs font-bold text-amber-500">
-                            {p.stockQuantity ?? 0}
-                          </TableCell>
-                          <TableCell className="font-mono text-xs">{p.minThreshold ?? 0}</TableCell>
-                          <TableCell className="pr-5 max-w-xs truncate text-xs text-muted-foreground">
-                            {p.supplier?.email || '—'}
-                          </TableCell>
-                        </TableRow>
-                      ))
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
             </CardContent>
           </Card>
 
@@ -1071,37 +1224,55 @@ export const Logistics = () => {
       {/* ================= TAB 5: AGENTS ================= */}
       {activeTab === 'agents' && (
         <div className="space-y-6">
-          <Card className="border-border/80">
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base font-heading font-bold">
-                Autonomous Agent Controls
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-wrap items-center gap-3">
-              <Button
-                onClick={handleRunProcurementAgent}
-                disabled={Boolean(runningAgent)}
-                size="sm"
-                className="gap-2"
-              >
-                <Building2 className="h-4 w-4" />
-                {runningAgent === 'procurement' ? 'Running Procurement...' : 'Run Procurement Agent'}
-              </Button>
-              <Button
-                onClick={handleRunDeliveryAgent}
-                disabled={Boolean(runningAgent)}
-                variant="outline"
-                size="sm"
-                className="gap-2"
-              >
-                <TruckIcon className="h-4 w-4" />
-                {runningAgent === 'delivery' ? 'Running Delivery...' : 'Run Delivery Agent'}
-              </Button>
-            </CardContent>
-          </Card>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <Card className="border-border/80">
+              <CardContent className="p-5 flex items-start justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <Building2 className="h-4 w-4 text-blue-500" />
+                    <h3 className="text-sm font-bold">Procurement &amp; Restock Agent</h3>
+                  </div>
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    Scans low-stock SKUs and linked partial/on-hold orders to dispatch restock alerts to suppliers.
+                  </p>
+                </div>
+                <Button
+                  onClick={handleRunProcurementAgent}
+                  disabled={Boolean(runningAgent)}
+                  size="sm"
+                  className="gap-1.5 shrink-0 whitespace-nowrap"
+                >
+                  {runningAgent === 'procurement' ? 'Running...' : 'Run Agent'}
+                </Button>
+              </CardContent>
+            </Card>
 
-          <Card className="border-border/80 overflow-hidden">
-            <CardHeader className="px-5 py-4 border-b border-border/70 flex flex-row items-center justify-between">
+            <Card className="border-border/80">
+              <CardContent className="p-5 flex items-start justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <TruckIcon className="h-4 w-4 text-emerald-500" />
+                    <h3 className="text-sm font-bold">Delivery Tracking Agent</h3>
+                  </div>
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    Reconciles courier transit checkpoints and pushes real-time delivery status updates.
+                  </p>
+                </div>
+                <Button
+                  onClick={handleRunDeliveryAgent}
+                  disabled={Boolean(runningAgent)}
+                  variant="outline"
+                  size="sm"
+                  className="gap-1.5 shrink-0 whitespace-nowrap"
+                >
+                  {runningAgent === 'delivery' ? 'Running...' : 'Run Agent'}
+                </Button>
+              </CardContent>
+            </Card>
+          </div>
+
+          <Card className="!p-0 border-border/80 overflow-hidden">
+            <CardHeader className="px-5 py-3.5 border-b border-border/70 !mb-0 !pb-3.5 flex flex-row items-center justify-between gap-2">
               <CardTitle className="text-base font-heading font-bold">
                 Recent Procurement &amp; Restock Activity ({agentActivity.length})
               </CardTitle>
@@ -1115,63 +1286,69 @@ export const Logistics = () => {
                 <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
               </Button>
             </CardHeader>
-            <CardContent className="p-0">
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow className="bg-muted/30">
-                      <TableHead className="pl-5">Created</TableHead>
-                      <TableHead>Product</TableHead>
-                      <TableHead>SKU</TableHead>
-                      <TableHead>Requested Qty</TableHead>
-                      <TableHead>Supplier</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Email Sent</TableHead>
-                      <TableHead className="pr-5">Notes</TableHead>
+            <CardContent className="!p-0">
+              <Table className="table-fixed w-full">
+                <TableHeader>
+                  <TableRow className="bg-muted/30">
+                    <TableHead className="pl-5 w-[24%]">Product &amp; SKU</TableHead>
+                    <TableHead className="w-[16%]">Created</TableHead>
+                    <TableHead className="w-[7%] text-center">Qty</TableHead>
+                    <TableHead className="w-[21%]">Supplier</TableHead>
+                    <TableHead className="w-[16%]">Status &amp; Sent</TableHead>
+                    <TableHead className="pr-5 w-[16%]">Notes</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {agentActivity.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={6} className="text-center text-muted-foreground py-10 text-xs">
+                        No procurement or restock agent runs recorded yet for this company.
+                      </TableCell>
                     </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {agentActivity.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={8} className="text-center text-muted-foreground py-10 text-xs">
-                          No procurement or restock agent runs recorded yet for this company.
-                        </TableCell>
-                      </TableRow>
-                    ) : (
-                      agentActivity.map((activity, index) => (
+                  ) : (
+                    agentActivity.map((activity, index) => {
+                      const prodName = activity.productName || activity.productId?.name || '—';
+                      const prodSku = activity.sku || activity.productId?.sku || '—';
+                      return (
                         <TableRow key={activity._id || index} className="hover:bg-muted/20">
-                          <TableCell className="pl-5 font-mono text-xs text-muted-foreground whitespace-nowrap">
+                          <TableCell className="pl-5">
+                            <p className="font-semibold text-xs truncate" title={prodName}>
+                              {prodName}
+                            </p>
+                            <p className="font-mono text-[11px] text-muted-foreground truncate" title={prodSku}>
+                              {prodSku}
+                            </p>
+                          </TableCell>
+                          <TableCell className="font-mono text-[11px] text-muted-foreground truncate">
                             {formatDateTime(activity.createdAt)}
                           </TableCell>
-                          <TableCell className="font-medium text-sm">
-                            {activity.productName || activity.productId?.name || '—'}
-                          </TableCell>
-                          <TableCell className="font-mono text-xs">
-                            {activity.sku || activity.productId?.sku || '—'}
-                          </TableCell>
-                          <TableCell className="font-mono text-xs font-semibold">
+                          <TableCell className="font-mono text-xs font-semibold text-center">
                             {activity.requestedQuantity ?? '—'}
                           </TableCell>
-                          <TableCell className="max-w-xs truncate text-xs text-muted-foreground">
+                          <TableCell className="text-xs text-muted-foreground truncate" title={activity.supplierEmail || ''}>
                             {activity.supplierEmail || '—'}
                           </TableCell>
                           <TableCell>
-                            <Badge variant={getRestockStatusVariant(activity.status)}>
-                              {activity.status || '—'}
-                            </Badge>
+                            <div className="flex flex-col items-start gap-1">
+                              <Badge variant={getRestockStatusVariant(activity.status)}>
+                                {activity.status || '—'}
+                              </Badge>
+                              {activity.emailSentAt && (
+                                <span className="text-[10px] font-mono text-muted-foreground truncate max-w-full">
+                                  {formatDateTime(activity.emailSentAt)}
+                                </span>
+                              )}
+                            </div>
                           </TableCell>
-                          <TableCell className="font-mono text-xs text-muted-foreground whitespace-nowrap">
-                            {activity.emailSentAt ? formatDateTime(activity.emailSentAt) : '—'}
-                          </TableCell>
-                          <TableCell className="pr-5 max-w-xs truncate text-xs text-muted-foreground">
+                          <TableCell className="pr-5 text-xs text-muted-foreground truncate" title={activity.notes || ''}>
                             {activity.notes || '—'}
                           </TableCell>
                         </TableRow>
-                      ))
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
+                      );
+                    })
+                  )}
+                </TableBody>
+              </Table>
             </CardContent>
           </Card>
         </div>

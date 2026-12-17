@@ -3,10 +3,14 @@ import multer from 'multer';
 import { randomUUID } from 'node:crypto';
 import SalesmanVisit from '../models/SalesmanVisit.js';
 import User from '../models/User.js';
+import Company from '../models/Company.js';
+import Dealer from '../models/Dealer.js';
 import { salesmanAuth } from '../middleware/salesmanAuth.js';
 import { storeProofImage, deleteProofImage } from '../services/fieldAgent/proofStorageService.js';
 import {
   SALESMAN_GEOFENCE_RADIUS_METERS,
+  resolveEffectiveGeofenceRadius,
+  recordGeofenceAudit,
   getPdfShopsList,
   findPdfShopById,
   evaluateSalesmanGeofence,
@@ -17,6 +21,8 @@ import {
 } from '../services/salesmanService.js';
 import { notifyAdminsAndManagers, notifyUsers } from '../services/pushNotificationService.js';
 import { resolveRequestTenantId, isSuperAdminUser } from '../utils/tenantScope.js';
+import { computeAndSyncDailyReport } from '../services/salesmanReportService.js';
+import { emitBosUpdate } from '../services/realtimeService.js';
 
 const router = express.Router();
 
@@ -94,7 +100,7 @@ router.get('/shops', async (req, res) => {
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
 
-    const [myTodayVisits, allTenantVisits] = await Promise.all([
+    const [myTodayVisits, allTenantVisits, companyDoc, dealerDocs] = await Promise.all([
       SalesmanVisit.find({
         salesmanId: req.user._id,
         tenantId,
@@ -103,7 +109,17 @@ router.get('/shops', async (req, res) => {
         .sort({ createdAt: -1 })
         .lean(),
       SalesmanVisit.find({ tenantId }).select('shopId payments').lean(),
+      Company.findOne({ tenant_id: tenantId })
+        .select('defaultCheckInRadiusMeters maxCheckInRadiusMeters minCheckInRadiusMeters geofenceConfigVersion')
+        .lean(),
+      Dealer.find({ tenant_id: tenantId }).select('tallyShopId tallyShopCode checkInRadiusMeters tier').lean(),
     ]);
+
+    const dealerByShopKey = new Map();
+    for (const d of dealerDocs) {
+      if (d.tallyShopId) dealerByShopKey.set(String(d.tallyShopId).toLowerCase(), d);
+      if (d.tallyShopCode) dealerByShopKey.set(String(d.tallyShopCode).toLowerCase(), d);
+    }
 
     const collectedByShop = new Map();
     for (const v of allTenantVisits) {
@@ -120,7 +136,22 @@ router.get('/shops', async (req, res) => {
       }
     }
 
+    const baseRadius = resolveEffectiveGeofenceRadius({
+      salesman: req.user,
+      company: companyDoc,
+    });
+
     const sanitizedShops = shops.map((s) => {
+      const dealerDoc =
+        dealerByShopKey.get(String(s.id || '').toLowerCase()) ||
+        dealerByShopKey.get(String(s.code || '').toLowerCase()) ||
+        null;
+      const effectiveGeofence = resolveEffectiveGeofenceRadius({
+        dealer: dealerDoc,
+        salesman: req.user,
+        company: companyDoc,
+      });
+
       const activeVisit = latestVisitByShop.get(s.id) || latestVisitByShop.get(s.code) || null;
       const collected =
         (collectedByShop.get(s.id) || 0) +
@@ -129,6 +160,8 @@ router.get('/shops', async (req, res) => {
       const liveOutstanding = Math.max(0, Number((initialOutstanding - collected).toFixed(2)));
       return {
         shopId: s.id,
+        dealerId: dealerDoc?._id ? String(dealerDoc._id) : null,
+        dealerTier: dealerDoc?.tier || 'STANDARD',
         code: s.code,
         name: s.name,
         area: s.area,
@@ -140,7 +173,11 @@ router.get('/shops', async (req, res) => {
         geofence: {
           lat: s.geofence.lat,
           lng: s.geofence.lng,
-          radiusMeters: SALESMAN_GEOFENCE_RADIUS_METERS,
+          radiusMeters: effectiveGeofence.radiusMeters,
+          radiusSource: effectiveGeofence.appliedLevel,
+          appliedLevel: effectiveGeofence.appliedLevel,
+          configVersion: effectiveGeofence.configVersion,
+          cappedByCompanyRestriction: effectiveGeofence.cappedByCompanyRestriction,
         },
         checkedInToday: Boolean(activeVisit),
         activeVisitId: activeVisit?.visitId || null,
@@ -155,7 +192,14 @@ router.get('/shops', async (req, res) => {
       success: true,
       reportId,
       company: metadata?.company_name || 'Bright Connections',
-      radiusMeters: SALESMAN_GEOFENCE_RADIUS_METERS,
+      radiusMeters: baseRadius.radiusMeters,
+      radiusSource: baseRadius.appliedLevel,
+      appliedLevel: baseRadius.appliedLevel,
+      configVersion: baseRadius.configVersion,
+      companyDefaultRadiusMeters:
+        Number(companyDoc?.defaultCheckInRadiusMeters) || SALESMAN_GEOFENCE_RADIUS_METERS,
+      companyMaxRadiusMeters: baseRadius.companyMaxRadiusMeters,
+      companyMinRadiusMeters: baseRadius.companyMinRadiusMeters,
       assignedAreas: req.user.assignedAreas || [],
       territoryLocation: req.user.territoryLocation || null,
       dutyStatus: req.user.dutyStatus || { isOnDuty: true },
@@ -200,7 +244,18 @@ router.post('/visits/check-in', async (req, res) => {
     }
 
     const tenantId = resolveRequestTenantId(req);
-    const shop = await findPdfShopById(shopId, tenantId);
+    const [shop, companyDoc, dealerDoc] = await Promise.all([
+      findPdfShopById(shopId, tenantId),
+      Company.findOne({ tenant_id: tenantId })
+        .select('defaultCheckInRadiusMeters maxCheckInRadiusMeters minCheckInRadiusMeters geofenceConfigVersion')
+        .lean(),
+      Dealer.findOne({
+        tenant_id: tenantId,
+        $or: [{ tallyShopId: shopId }, { tallyShopCode: String(shopId).toUpperCase() }],
+      })
+        .select('_id checkInRadiusMeters')
+        .lean(),
+    ]);
     if (!shop) {
       return res.status(404).json({
         success: false,
@@ -208,24 +263,62 @@ router.post('/visits/check-in', async (req, res) => {
       });
     }
 
+    const effectiveGeofence = resolveEffectiveGeofenceRadius({
+      dealer: dealerDoc,
+      salesman: req.user,
+      company: companyDoc,
+    });
+    const effectiveRadiusMeters = effectiveGeofence.radiusMeters;
+
     const coords = {
       lat: Number(salesmanLocation.lat),
       lng: Number(salesmanLocation.lng),
     };
     const acc = Number(accuracyMeters);
 
-    const decision = evaluateSalesmanGeofence({
-      salesmanLocation: coords,
-      shopLocation: shop.geofence,
-      accuracyMeters: Number.isFinite(acc) ? acc : 0,
-    });
+    const decision = {
+      ...evaluateSalesmanGeofence({
+        salesmanLocation: coords,
+        shopLocation: shop.geofence,
+        accuracyMeters: Number.isFinite(acc) ? acc : 0,
+        radiusMeters: effectiveRadiusMeters,
+      }),
+      radiusSource: effectiveGeofence.appliedLevel,
+      appliedLevel: effectiveGeofence.appliedLevel,
+      configVersion: effectiveGeofence.configVersion,
+      requestedRadiusMeters: effectiveGeofence.requestedRadiusMeters,
+      cappedByCompanyRestriction: effectiveGeofence.cappedByCompanyRestriction,
+      restrictionReason: effectiveGeofence.restrictionReason,
+    };
 
     if (!decision.allowed) {
+      await recordGeofenceAudit({
+        tenant_id: tenantId,
+        eventType: 'CHECKIN_EVALUATION',
+        action: 'CHECKIN_REJECTED',
+        configVersion: effectiveGeofence.configVersion,
+        appliedLevel: effectiveGeofence.appliedLevel,
+        requestedRadiusMeters: effectiveGeofence.requestedRadiusMeters,
+        effectiveRadiusMeters,
+        companyMaxRadiusMeters: effectiveGeofence.companyMaxRadiusMeters,
+        companyMinRadiusMeters: effectiveGeofence.companyMinRadiusMeters,
+        cappedByCompanyRestriction: effectiveGeofence.cappedByCompanyRestriction,
+        salesmanId: req.user._id,
+        dealerId: dealerDoc?._id || null,
+        shopId: shop.id,
+        shopName: shop.name,
+        distanceMeters: decision.distanceMeters,
+        accuracyMeters: decision.accuracyMeters,
+        outcome: decision.outcome,
+        allowed: false,
+        performedBy: req.user._id,
+      });
+
       return res.status(422).json({
         success: false,
         message:
-          decision.outcome === 'OUTSIDE_500M_RADIUS'
-            ? `You are ${Math.round(decision.distanceMeters)}m away from ${shop.name}. Move within ${SALESMAN_GEOFENCE_RADIUS_METERS}m to check in.`
+          decision.outcome === 'OUTSIDE_500M_RADIUS' || decision.outcome === 'OUTSIDE_GEOFENCE_RADIUS'
+            ? `You are ${Math.round(decision.distanceMeters)}m away from ${shop.name}. Move within ${effectiveRadiusMeters}m to check in.`
             : 'Invalid GPS coordinates or accuracy.',
         decision,
       });
@@ -250,6 +343,7 @@ router.post('/visits/check-in', async (req, res) => {
             excludeShopId: shop.id,
             tenantId,
             user: req.user,
+            radiusMeters: effectiveRadiusMeters,
           }),
         ]);
         return res.status(200).json({
@@ -271,6 +365,7 @@ router.post('/visits/check-in', async (req, res) => {
       tenantId,
       salesmanId: req.user._id,
       shopId: shop.id,
+      dealerId: dealerDoc?._id || null,
       shopSnapshot: {
         code: shop.code,
         name: shop.name,
@@ -287,10 +382,36 @@ router.post('/visits/check-in', async (req, res) => {
         salesmanLocation: coords,
         accuracyMeters: decision.accuracyMeters,
         distanceMeters: decision.distanceMeters,
-        radiusMeters: SALESMAN_GEOFENCE_RADIUS_METERS,
+        radiusMeters: effectiveRadiusMeters,
+        appliedLevel: effectiveGeofence.appliedLevel,
+        configVersion: effectiveGeofence.configVersion,
+        cappedByCompanyRestriction: effectiveGeofence.cappedByCompanyRestriction,
         withinRadius: true,
       },
       status: 'CHECKED_IN',
+    });
+
+    await recordGeofenceAudit({
+      tenant_id: tenantId,
+      eventType: 'CHECKIN_EVALUATION',
+      action: 'CHECKIN_CONFIRMED',
+      configVersion: effectiveGeofence.configVersion,
+      appliedLevel: effectiveGeofence.appliedLevel,
+      requestedRadiusMeters: effectiveGeofence.requestedRadiusMeters,
+      effectiveRadiusMeters,
+      companyMaxRadiusMeters: effectiveGeofence.companyMaxRadiusMeters,
+      companyMinRadiusMeters: effectiveGeofence.companyMinRadiusMeters,
+      cappedByCompanyRestriction: effectiveGeofence.cappedByCompanyRestriction,
+      salesmanId: req.user._id,
+      dealerId: dealerDoc?._id || null,
+      shopId: shop.id,
+      shopName: shop.name,
+      visitId: visit.visitId,
+      distanceMeters: decision.distanceMeters,
+      accuracyMeters: decision.accuracyMeters,
+      outcome: decision.outcome,
+      allowed: true,
+      performedBy: req.user._id,
     });
 
     // Keep salesman live GPS & On-Duty state updated on check-in
@@ -316,6 +437,7 @@ router.post('/visits/check-in', async (req, res) => {
         excludeShopId: shop.id,
         tenantId,
         user: req.user,
+        radiusMeters: effectiveRadiusMeters,
       }),
     ]);
 
@@ -325,7 +447,7 @@ router.post('/visits/check-in', async (req, res) => {
       type: 'salesman_checkin',
       level: 'info',
       title: `Salesman Checked In: ${shop.name}`,
-      body: `${req.user.name} checked in at ${shop.name} (${Math.round(decision.distanceMeters)}m away, within 500m).`,
+      body: `${req.user.name} checked in at ${shop.name} (${Math.round(decision.distanceMeters)}m away, within ${effectiveRadiusMeters}m).`,
       data: {
         visitId: visit.visitId,
         shopId: shop.id,
@@ -338,7 +460,7 @@ router.post('/visits/check-in', async (req, res) => {
       tag: `checkin-${visit.visitId}`,
     });
 
-    // Notify the Salesman about nearby shops in 500m radius & their outstanding balances
+    // Notify the Salesman about nearby shops in radius & their outstanding balances
     const previewLines = nearbyShopsIn500m
       .slice(0, 4)
       .map(
@@ -351,12 +473,12 @@ router.post('/visits/check-in', async (req, res) => {
     const moreCount = Math.max(0, nearbyShopsIn500m.length - 4);
     const nearbyTitle =
       nearbyShopsIn500m.length > 0
-        ? `${nearbyShopsIn500m.length} Shop${nearbyShopsIn500m.length > 1 ? 's' : ''} Within 500m Radius`
-        : `Checked In: No Other Shops Within 500m`;
+        ? `${nearbyShopsIn500m.length} Shop${nearbyShopsIn500m.length > 1 ? 's' : ''} Within ${effectiveRadiusMeters}m Radius`
+        : `Checked In: No Other Shops Within ${effectiveRadiusMeters}m`;
     const nearbyBody =
       nearbyShopsIn500m.length > 0
         ? `Near ${shop.name}: ${previewLines}${moreCount > 0 ? ` (+${moreCount} more)` : ''}.`
-        : `You are checked in at ${shop.name}. No other assigned shops were found within 500m.`;
+        : `You are checked in at ${shop.name}. No other assigned shops were found within ${effectiveRadiusMeters}m.`;
 
     await notifyUsers({
       userIds: [req.user._id],
@@ -375,6 +497,11 @@ router.post('/visits/check-in', async (req, res) => {
       url: '/salesman',
       tag: `nearby-500m-${visit.visitId}`,
     });
+
+    await computeAndSyncDailyReport({
+      tenantId,
+      salesmanId: req.user._id,
+    }).catch(() => {});
 
     return res.status(201).json({
       success: true,
@@ -597,6 +724,12 @@ router.post('/visits/:visitId/payment', async (req, res) => {
       tag: `payment-${paymentEntry.paymentId}`,
     });
 
+    await computeAndSyncDailyReport({
+      tenantId: visit.tenantId,
+      salesmanId: req.user._id,
+    }).catch(() => {});
+    emitBosUpdate(visit.tenantId, { reason: 'payment_recorded', visitId: visit.visitId });
+
     return res.status(201).json({
       success: true,
       message: `Payment of ${formatINR(paymentEntry.amount)} recorded & shared with Admin.`,
@@ -677,6 +810,11 @@ router.post('/visits/:visitId/order-note', async (req, res) => {
       tag: `order-${orderNoteEntry.orderNoteId}`,
     });
 
+    await computeAndSyncDailyReport({
+      tenantId: visit.tenantId,
+      salesmanId: req.user._id,
+    }).catch(() => {});
+
     return res.status(201).json({
       success: true,
       message: 'Order notes shared with Admin!',
@@ -707,6 +845,11 @@ router.patch('/visits/:visitId/complete', async (req, res) => {
 
     visit.status = 'COMPLETED';
     await visit.save();
+
+    await computeAndSyncDailyReport({
+      tenantId: visit.tenantId,
+      salesmanId: req.user._id,
+    }).catch(() => {});
 
     return res.json({
       success: true,
@@ -859,6 +1002,32 @@ router.patch('/duty', async (req, res) => {
     return res.status(500).json({
       success: false,
       message: error.message || 'Failed to update duty status.',
+    });
+  }
+});
+
+/**
+ * GET /api/salesman/reports/daily
+ * Auto-computed daily report for the logged-in salesman (visits, check-ins, payments, orders).
+ */
+router.get('/reports/daily', async (req, res) => {
+  try {
+    const tenantId = resolveRequestTenantId(req);
+    const { date } = req.query;
+    const report = await computeAndSyncDailyReport({
+      tenantId,
+      salesmanId: req.user._id,
+      dateKey: date,
+      emitRealtime: false,
+    });
+    return res.json({
+      success: true,
+      data: { report },
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to generate daily salesman report.',
     });
   }
 });

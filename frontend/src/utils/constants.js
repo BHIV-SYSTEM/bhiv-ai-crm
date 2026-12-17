@@ -46,6 +46,11 @@ export const ROUTES = {
   FIELD_AGENT: '/field-agent',
   SALESMAN: '/salesman',
   SALESMAN_TRACKING: '/salesman-tracking',
+  BOS: '/bos',
+  ORG_GOVERNANCE: '/org-governance',
+  CONTROL_CENTRE: '/control-centre',
+  CAPABILITIES: '/capabilities',
+  CXO_SUITE: '/cxo-suite',
 };
 
 export const STATUS_COLORS = {

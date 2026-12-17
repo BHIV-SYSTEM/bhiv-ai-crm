@@ -22,7 +22,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Search,
-  CheckCircle2,
   ShieldCheck,
   IndianRupee,
   X,
@@ -639,7 +638,7 @@ export const BrightConnectionDemo = () => {
     <div className="space-y-6 animate-fade-in">
       <input
         type="file"
-        accept=".pdf"
+        accept=".pdf,.csv,.tsv,.txt"
         id="tallyPdfInput"
         className="hidden"
         onChange={handlePdfUpload}

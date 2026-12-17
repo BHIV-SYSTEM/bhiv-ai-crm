@@ -7,6 +7,7 @@ import { isAdmin } from '../middleware/authorize.js';
 import { validate } from '../middleware/validate.js';
 import { HTTP_STATUS, USER_ROLES, DEFAULT_TENANT_ID } from '../config/constants.js';
 import { isSuperAdminUser, resolveRequestTenantId } from '../utils/tenantScope.js';
+import { canManageRole, getRoleRank } from '../services/rbacService.js';
 
 const router = express.Router();
 
@@ -76,6 +77,7 @@ router.get('/stats/summary', isAdmin, async (req, res) => {
       salesmanCount,
       sellerCount,
       customerCount,
+      dealerCount,
       fieldAgentCount,
     ] = await Promise.all([
       User.countDocuments(baseQuery),
@@ -86,6 +88,7 @@ router.get('/stats/summary', isAdmin, async (req, res) => {
       User.countDocuments({ ...baseQuery, role: USER_ROLES.SALESMAN }),
       User.countDocuments({ ...baseQuery, role: USER_ROLES.SELLER }),
       User.countDocuments({ ...baseQuery, role: USER_ROLES.CUSTOMER }),
+      User.countDocuments({ ...baseQuery, role: USER_ROLES.DEALER }),
       User.countDocuments({ ...baseQuery, role: USER_ROLES.FIELD_AGENT }),
     ]);
 
@@ -102,6 +105,7 @@ router.get('/stats/summary', isAdmin, async (req, res) => {
           salesman: salesmanCount,
           seller: sellerCount,
           customer: customerCount,
+          dealer: dealerCount,
           field_agent: fieldAgentCount,
         },
       },
@@ -160,6 +164,9 @@ router.get('/', isAdmin, async (req, res) => {
         .limit(parseInt(limit))
         .skip((parseInt(page) - 1) * parseInt(limit))
         .populate('createdBy', 'name email')
+        .populate('departmentId', 'name code')
+        .populate('teamId', 'name code')
+        .populate('reportsTo', 'name email role')
         .lean(),
       User.countDocuments(query),
       Company.find({}).select('tenant_id name code').lean(),
@@ -221,6 +228,10 @@ router.post(
         shopDetails,
         assignedAreas,
         territoryLocation,
+        departmentId,
+        teamId,
+        reportsTo,
+        jobTitle,
         tenant_id: requestedTenant,
       } = req.body;
       const isSuper = isSuperAdminUser(req.user);
@@ -230,6 +241,14 @@ router.post(
         return res.status(HTTP_STATUS.FORBIDDEN).json({
           success: false,
           message: 'Only a Super Admin can create Super Admin accounts.',
+        });
+      }
+
+      // Guard: actor cannot create equal or higher authority rank (except Platform Super Admin)
+      if (!isSuper && !canManageRole({ actorRole: req.user.role, targetRole: role })) {
+        return res.status(HTTP_STATUS.FORBIDDEN).json({
+          success: false,
+          message: `Insufficient authority rank to assign role "${role}".`,
         });
       }
 
@@ -267,6 +286,18 @@ router.post(
         assignedTenant = req.user.tenant_id || DEFAULT_TENANT_ID;
       }
 
+      if (assignedTenant && role !== USER_ROLES.SUPER_ADMIN) {
+        const companyDoc = await Company.findOne({ tenant_id: assignedTenant }).select('tenantPolicies name').lean();
+        const maxUsers = Number(companyDoc?.tenantPolicies?.maxUsers || 500);
+        const currentCount = await User.countDocuments({ tenant_id: assignedTenant, role: { $ne: USER_ROLES.SUPER_ADMIN } });
+        if (currentCount >= maxUsers) {
+          return res.status(HTTP_STATUS.BAD_REQUEST).json({
+            success: false,
+            message: `Tenant user limit (${maxUsers}) reached for ${companyDoc?.name || assignedTenant}.`,
+          });
+        }
+      }
+
       const parsedTerritory = parseTerritoryLocation(territoryLocation);
       const user = await User.create({
         name: String(name).trim(),
@@ -275,6 +306,10 @@ router.post(
         role,
         tenant_id: assignedTenant,
         shopDetails,
+        ...(departmentId ? { departmentId } : {}),
+        ...(teamId ? { teamId } : {}),
+        ...(reportsTo ? { reportsTo } : {}),
+        ...(jobTitle !== undefined ? { jobTitle: String(jobTitle || '').trim() } : {}),
         ...(assignedAreas !== undefined ? { assignedAreas: parseAssignedAreas(assignedAreas) } : {}),
         ...(parsedTerritory ? { territoryLocation: parsedTerritory } : {}),
         createdBy: req.user._id,
@@ -351,6 +386,10 @@ router.put('/:id', isAdmin, async (req, res) => {
       shopDetails,
       assignedAreas,
       territoryLocation,
+      departmentId,
+      teamId,
+      reportsTo,
+      jobTitle,
       isActive,
       password,
       tenant_id,
@@ -382,6 +421,21 @@ router.put('/:id', isAdmin, async (req, res) => {
           message: 'Only a Super Admin can assign the Super Admin role',
         });
       }
+      if (
+        String(user._id) !== String(req.user._id) &&
+        getRoleRank(user.role) >= getRoleRank(req.user.role)
+      ) {
+        return res.status(HTTP_STATUS.FORBIDDEN).json({
+          success: false,
+          message: 'Cannot modify a user with equal or higher authority rank.',
+        });
+      }
+      if (role && role !== user.role && !canManageRole({ actorRole: req.user.role, targetRole: role })) {
+        return res.status(HTTP_STATUS.FORBIDDEN).json({
+          success: false,
+          message: `Insufficient authority rank to assign role "${role}".`,
+        });
+      }
     }
 
     if (password !== undefined && password !== '') {
@@ -398,6 +452,10 @@ router.put('/:id', isAdmin, async (req, res) => {
     if (email) user.email = String(email).toLowerCase().trim();
     if (role) user.role = role;
     if (shopDetails) user.shopDetails = shopDetails;
+    if (departmentId !== undefined) user.departmentId = departmentId || null;
+    if (teamId !== undefined) user.teamId = teamId || null;
+    if (reportsTo !== undefined) user.reportsTo = reportsTo || null;
+    if (jobTitle !== undefined) user.jobTitle = String(jobTitle || '').trim();
     if (assignedAreas !== undefined) user.assignedAreas = parseAssignedAreas(assignedAreas);
     if (territoryLocation !== undefined) {
       const parsedTerritory = parseTerritoryLocation(territoryLocation);

@@ -54,10 +54,83 @@ const companySchema = new mongoose.Schema(
       default: true,
       index: true,
     },
+    defaultCheckInRadiusMeters: {
+      type: Number,
+      default: 500,
+      min: 10,
+      max: 50000,
+    },
+    maxCheckInRadiusMeters: {
+      type: Number,
+      default: null,
+      min: 10,
+      max: 50000,
+    },
+    minCheckInRadiusMeters: {
+      type: Number,
+      default: null,
+      min: 10,
+      max: 50000,
+    },
+    geofenceConfigVersion: {
+      type: Number,
+      default: 1,
+      min: 1,
+    },
+    allocationPolicy: {
+      mode: {
+        type: String,
+        enum: ['FCFS', 'PRIORITY'],
+        default: 'FCFS',
+      },
+      priorityOrder: {
+        type: [String],
+        default: ['dealerTier', 'orderValue', 'outstandingStatus'],
+      },
+      allowPartialFulfillment: {
+        type: Boolean,
+        default: true,
+      },
+      maxOverdueRatioForPriority: {
+        type: Number,
+        default: 0.5,
+        min: 0,
+        max: 1,
+      },
+    },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       default: null,
+    },
+    ownerUserId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    enabledModules: {
+      crm: { type: Boolean, default: true },
+      sales: { type: Boolean, default: true },
+      logistics: { type: Boolean, default: true },
+      inventory: { type: Boolean, default: true },
+      bos: { type: Boolean, default: true },
+      artha: { type: Boolean, default: true },
+      sampada: { type: Boolean, default: true },
+      niyantran: { type: Boolean, default: true },
+      parikshak: { type: Boolean, default: true },
+      marketing: { type: Boolean, default: true },
+      pmc: { type: Boolean, default: true },
+      ai_agents: { type: Boolean, default: true },
+    },
+    tenantPolicies: {
+      maxUsers: { type: Number, default: 500, min: 1 },
+      allowAuthorityDelegation: { type: Boolean, default: true },
+      requireMappingApproval: { type: Boolean, default: true },
+      enforceDepartmentIsolation: { type: Boolean, default: false },
+    },
+    rolePermissionMatrix: {
+      type: mongoose.Schema.Types.Mixed,
+      default: {},
     },
   },
   {

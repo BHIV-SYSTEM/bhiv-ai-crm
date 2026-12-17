@@ -34,6 +34,21 @@ const inventoryLogSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Order'
   },
+  godownId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Godown',
+    default: null
+  },
+  godownName: {
+    type: String,
+    default: '',
+    trim: true
+  },
+  allocationAction: {
+    type: String,
+    enum: ['NONE', 'RESERVE', 'RELEASE', 'DEDUCT', 'RESTOCK'],
+    default: 'NONE'
+  },
   performedBy: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User'

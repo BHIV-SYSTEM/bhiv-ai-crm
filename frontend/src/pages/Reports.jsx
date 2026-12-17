@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import toast from 'react-hot-toast';
 import {
   BarChart3,
@@ -10,6 +10,9 @@ import {
   RefreshCw,
   ChevronDown,
   PieChart as PieChartIcon,
+  Calendar,
+  IndianRupee,
+  ShoppingBag,
 } from 'lucide-react';
 import Card, { CardHeader, CardTitle, CardContent } from '@/components/common/ui/Card';
 import MetricCard from '@/components/common/charts/MetricCard';
@@ -24,6 +27,8 @@ import {
   TableCell,
 } from '@/components/common/ui/Table';
 import {
+  BarChart,
+  Bar,
   LineChart,
   Line,
   PieChart as RechartsPie,
@@ -40,6 +45,8 @@ import { dashboardAPI } from '@/services/api/dashboardAPI';
 import { logisticsAPI } from '@/services/api/logisticsAPI';
 import { productAPI } from '@/services/api/productAPI';
 import { crmAPI } from '@/services/api/crmAPI';
+import reportAPI from '@/services/api/reportAPI';
+import { salesmanAPI } from '@/services/api/salesmanAPI';
 import { cn } from '@/utils/helpers';
 
 const REPORT_TYPES = [
@@ -71,6 +78,20 @@ const REPORT_TYPES = [
     icon: Truck,
     accent: 'text-emerald-500 bg-emerald-500/10 border-emerald-500/20',
   },
+  {
+    id: 'repeat-orders',
+    title: 'Repeat Orders',
+    subtitle: 'Dealer & salesman repeats',
+    icon: RefreshCw,
+    accent: 'text-purple-500 bg-purple-500/10 border-purple-500/20',
+  },
+  {
+    id: 'monthly-summary',
+    title: 'Monthly Summary',
+    subtitle: 'Salesman month-end KPIs',
+    icon: Calendar,
+    accent: 'text-rose-500 bg-rose-500/10 border-rose-500/20',
+  },
 ];
 
 const COLORS = ['#6366f1', '#10b981', '#f59e0b', '#06b6d4', '#8b5cf6', '#f43f5e'];
@@ -93,6 +114,12 @@ export const Reports = () => {
   const [inventoryData, setInventoryData] = useState([]);
   const [crmAccounts, setCrmAccounts] = useState([]);
   const [logisticsData, setLogisticsData] = useState([]);
+  const [repeatAnalytics, setRepeatAnalytics] = useState(null);
+  const [monthlySummary, setMonthlySummary] = useState(null);
+  const [selectedMonth, setSelectedMonth] = useState(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  });
 
   const fetchReportsData = useCallback(
     async (isManual = false) => {
@@ -165,6 +192,12 @@ export const Reports = () => {
           const res = await logisticsAPI.getShipments();
           const raw = res.data?.data?.shipments || res.data?.shipments || [];
           setLogisticsData(Array.isArray(raw) ? raw : []);
+        } else if (selectedReport === 'repeat-orders') {
+          const res = await reportAPI.getRepeatOrders();
+          setRepeatAnalytics(res.data?.data || null);
+        } else if (selectedReport === 'monthly-summary') {
+          const res = await salesmanAPI.adminGetMonthlySummary(selectedMonth);
+          setMonthlySummary(res.data?.data || null);
         }
 
         if (isManual) {
@@ -177,7 +210,7 @@ export const Reports = () => {
         setRefreshing(false);
       }
     },
-    [selectedReport, daysWindow]
+    [selectedReport, daysWindow, selectedMonth]
   );
 
   useEffect(() => {
@@ -222,6 +255,27 @@ export const Reports = () => {
         `"${(s.courier_name || '').replace(/"/g, '""')}"`,
         `"${(s.destination || '').replace(/"/g, '""')}"`,
         s.status || 'pending',
+      ]);
+    } else if (selectedReport === 'repeat-orders') {
+      headers = ['Dealer', 'Total Orders', 'Repeat Orders', 'Repeat Rate %', 'Avg Days Between Orders', 'Repeat Value (INR)'];
+      rows = (repeatAnalytics?.byDealer || []).map((d) => [
+        `"${(d.dealerName || '').replace(/"/g, '""')}"`,
+        d.totalOrders,
+        d.repeatOrders,
+        d.repeatRatePct,
+        d.avgDaysBetweenOrders ?? '-',
+        d.repeatValue,
+      ]);
+    } else if (selectedReport === 'monthly-summary') {
+      headers = ['Salesman', 'Month', 'Total Sales (INR)', 'Collections (INR)', 'Orders', 'Visits', 'Unique Dealers'];
+      rows = (monthlySummary?.salesmen || []).map((s) => [
+        `"${(s.salesmanName || '').replace(/"/g, '""')}"`,
+        monthlySummary?.monthKey || selectedMonth,
+        s.totalSales,
+        s.totalCollections,
+        s.totalOrders,
+        s.totalVisits,
+        s.uniqueDealersVisited,
       ]);
     }
 
@@ -284,6 +338,15 @@ export const Reports = () => {
             </div>
           )}
 
+          {selectedReport === 'monthly-summary' && (
+            <input
+              type="month"
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+              className="h-9 px-3 rounded-lg border border-input bg-background text-xs font-medium text-foreground"
+            />
+          )}
+
           <Button
             variant="outline"
             size="sm"
@@ -302,7 +365,7 @@ export const Reports = () => {
       </div>
 
       {/* Report Type Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
         {REPORT_TYPES.map((rep) => {
           const Icon = rep.icon;
           const isSelected = selectedReport === rep.id;
@@ -700,6 +763,251 @@ export const Reports = () => {
                 )}
               </CardContent>
             </Card>
+          )}
+
+          {/* REPEAT-ORDER ANALYTICS */}
+          {selectedReport === 'repeat-orders' && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <MetricCard
+                  title="Repeat Dealers"
+                  value={repeatAnalytics?.summary?.repeatDealers ?? 0}
+                  subtitle={`Out of ${repeatAnalytics?.summary?.uniqueDealers ?? 0} active dealers`}
+                  icon={Users}
+                  variant="primary"
+                />
+                <MetricCard
+                  title="Repeat Orders Count"
+                  value={repeatAnalytics?.summary?.totalRepeatOrders ?? 0}
+                  subtitle={`Out of ${repeatAnalytics?.summary?.totalOrders ?? 0} total orders`}
+                  icon={RefreshCw}
+                  variant="info"
+                />
+                <MetricCard
+                  title="Repeat Order Value"
+                  value={formatINR(repeatAnalytics?.summary?.totalRepeatValue || 0)}
+                  icon={IndianRupee}
+                  variant="success"
+                />
+                <MetricCard
+                  title="Tracked Salesmen"
+                  value={(repeatAnalytics?.bySalesman || []).length}
+                  icon={TrendingUp}
+                  variant="accent"
+                />
+              </div>
+
+              {(repeatAnalytics?.trend || []).length > 0 && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-base font-semibold">First vs. Repeat Orders Over Time</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <ResponsiveContainer width="100%" height={260}>
+                      <BarChart data={repeatAnalytics.trend}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="month" />
+                        <YAxis />
+                        <Tooltip />
+                        <Legend />
+                        <Bar dataKey="firstOrdersCount" name="First Orders" fill="#6366f1" />
+                        <Bar dataKey="repeatOrdersCount" name="Repeat Orders" fill="#10b981" />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </CardContent>
+                </Card>
+              )}
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-base font-semibold">Repeat Orders by Dealer</CardTitle>
+                  </CardHeader>
+                  <CardContent className="p-0 overflow-x-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Dealer</TableHead>
+                          <TableHead>Orders</TableHead>
+                          <TableHead>Repeats</TableHead>
+                          <TableHead>Avg Freq (Days)</TableHead>
+                          <TableHead>Repeat Value</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {(repeatAnalytics?.byDealer || []).map((d) => (
+                          <TableRow key={d.dealerId}>
+                            <TableCell className="font-semibold text-xs">{d.dealerName}</TableCell>
+                            <TableCell className="text-xs">{d.totalOrders}</TableCell>
+                            <TableCell className="text-xs font-semibold text-emerald-500">
+                              {d.repeatOrders} ({d.repeatRatePct}%)
+                            </TableCell>
+                            <TableCell className="text-xs">
+                              {d.avgDaysBetweenOrders !== null ? `${d.avgDaysBetweenOrders}d` : '—'}
+                            </TableCell>
+                            <TableCell className="text-xs font-semibold">{formatINR(d.repeatValue)}</TableCell>
+                          </TableRow>
+                        ))}
+                        {(repeatAnalytics?.byDealer || []).length === 0 && (
+                          <TableRow>
+                            <TableCell colSpan={5} className="text-center py-6 text-xs text-muted-foreground">
+                              No dealer orders recorded yet.
+                            </TableCell>
+                          </TableRow>
+                        )}
+                      </TableBody>
+                    </Table>
+                  </CardContent>
+                </Card>
+
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-base font-semibold">Repeat Business by Salesman</CardTitle>
+                  </CardHeader>
+                  <CardContent className="p-0 overflow-x-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Salesman</TableHead>
+                          <TableHead>Repeat Businesses</TableHead>
+                          <TableHead>Repeat Orders</TableHead>
+                          <TableHead>Avg Freq</TableHead>
+                          <TableHead>Repeat Value</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {(repeatAnalytics?.bySalesman || []).map((s) => (
+                          <TableRow key={s.salesmanId}>
+                            <TableCell className="font-semibold text-xs">{s.salesmanName}</TableCell>
+                            <TableCell className="text-xs">
+                              {s.repeatBusinesses}/{s.uniqueBusinesses}
+                            </TableCell>
+                            <TableCell className="text-xs font-semibold text-blue-500">
+                              {s.repeatOrders} ({s.repeatRatePct}%)
+                            </TableCell>
+                            <TableCell className="text-xs">
+                              {s.avgDaysBetweenRepeatOrders !== null ? `${s.avgDaysBetweenRepeatOrders}d` : '—'}
+                            </TableCell>
+                            <TableCell className="text-xs font-semibold">{formatINR(s.repeatValue)}</TableCell>
+                          </TableRow>
+                        ))}
+                        {(repeatAnalytics?.bySalesman || []).length === 0 && (
+                          <TableRow>
+                            <TableCell colSpan={5} className="text-center py-6 text-xs text-muted-foreground">
+                              No salesman-attributed orders recorded yet.
+                            </TableCell>
+                          </TableRow>
+                        )}
+                      </TableBody>
+                    </Table>
+                  </CardContent>
+                </Card>
+              </div>
+            </div>
+          )}
+
+          {/* MONTHLY BUSINESS SUMMARY */}
+          {selectedReport === 'monthly-summary' && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <MetricCard
+                  title="Total Sales"
+                  value={formatINR(monthlySummary?.totals?.totalSales || 0)}
+                  subtitle={`Month: ${monthlySummary?.monthKey || selectedMonth}`}
+                  icon={IndianRupee}
+                  variant="primary"
+                />
+                <MetricCard
+                  title="Total Collections"
+                  value={formatINR(monthlySummary?.totals?.totalCollections || 0)}
+                  icon={TrendingUp}
+                  variant="success"
+                />
+                <MetricCard
+                  title="Total Orders"
+                  value={monthlySummary?.totals?.totalOrders || 0}
+                  icon={ShoppingBag}
+                  variant="info"
+                />
+                <MetricCard
+                  title="Total Visits"
+                  value={monthlySummary?.totals?.totalVisits || 0}
+                  icon={Users}
+                  variant="accent"
+                />
+              </div>
+
+              {(monthlySummary?.salesmen || []).length > 0 && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-base font-semibold">
+                      Salesman Performance ({monthlySummary?.monthKey || selectedMonth})
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <ResponsiveContainer width="100%" height={260}>
+                      <BarChart data={monthlySummary.salesmen}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="salesmanName" />
+                        <YAxis />
+                        <Tooltip />
+                        <Legend />
+                        <Bar dataKey="totalSales" name="Total Sales (₹)" fill="#3b82f6" />
+                        <Bar dataKey="totalCollections" name="Collections (₹)" fill="#10b981" />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </CardContent>
+                </Card>
+              )}
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base font-semibold">Month-End Salesman Business Summary</CardTitle>
+                </CardHeader>
+                <CardContent className="p-0 overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Salesman</TableHead>
+                        <TableHead>Total Sales</TableHead>
+                        <TableHead>Collections</TableHead>
+                        <TableHead>Orders</TableHead>
+                        <TableHead>Visits</TableHead>
+                        <TableHead>Dealers Visited</TableHead>
+                        <TableHead>MoM Growth</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {(monthlySummary?.salesmen || []).map((s) => (
+                        <TableRow key={s.salesmanId}>
+                          <TableCell>
+                            <p className="font-semibold text-xs">{s.salesmanName}</p>
+                            <p className="text-[11px] text-muted-foreground">{s.salesmanEmail}</p>
+                          </TableCell>
+                          <TableCell className="font-semibold text-xs">{formatINR(s.totalSales)}</TableCell>
+                          <TableCell className="text-xs text-emerald-500 font-semibold">{formatINR(s.totalCollections)}</TableCell>
+                          <TableCell className="text-xs">{s.totalOrders}</TableCell>
+                          <TableCell className="text-xs">{s.totalVisits}</TableCell>
+                          <TableCell className="text-xs">{s.uniqueDealersVisited}</TableCell>
+                          <TableCell>
+                            <Badge variant={s.salesGrowthPct >= 0 ? 'success' : 'warning'}>
+                              {s.salesGrowthPct >= 0 ? '+' : ''}{s.salesGrowthPct}%
+                            </Badge>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                      {(monthlySummary?.salesmen || []).length === 0 && (
+                        <TableRow>
+                          <TableCell colSpan={7} className="text-center py-8 text-xs text-muted-foreground">
+                            No salesmen found for this month.
+                          </TableCell>
+                        </TableRow>
+                      )}
+                    </TableBody>
+                  </Table>
+                </CardContent>
+              </Card>
+            </div>
           )}
         </>
       )}

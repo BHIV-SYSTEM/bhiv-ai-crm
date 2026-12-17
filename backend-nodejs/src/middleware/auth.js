@@ -74,7 +74,9 @@ export const protect = async (req, res, next) => {
         req.user.tenant_id
       ) {
         const company = await Company.findOne({ tenant_id: req.user.tenant_id })
-          .select('name code tenant_id isActive')
+          .select(
+            'name code tenant_id isActive enabledModules tenantPolicies rolePermissionMatrix ownerUserId defaultCheckInRadiusMeters maxCheckInRadiusMeters minCheckInRadiusMeters geofenceConfigVersion'
+          )
           .lean();
         if (company && !company.isActive) {
           return res.status(HTTP_STATUS.FORBIDDEN).json({

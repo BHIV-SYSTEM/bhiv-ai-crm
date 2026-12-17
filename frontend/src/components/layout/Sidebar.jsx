@@ -1,22 +1,23 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   LayoutDashboard, Package, Users, Building2, ShoppingCart, Bot, MapPinned,
-  Workflow, Brain, GraduationCap, Bell, Mail, BarChart3, Settings,
-  UsersRound, Menu, X, ChevronLeft, ChevronRight, TrendingUp, Zap,
-  Store, Activity, Sparkles, LogOut, Truck, ShieldCheck, Cpu
+  Brain, GraduationCap, Bell, Mail, BarChart3, Settings,
+  UsersRound, X, ChevronLeft, ChevronRight, TrendingUp, Zap,
+  Store, Activity, Sparkles, LogOut, Truck, ShieldCheck, Cpu, Gauge
 } from 'lucide-react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { cn } from '@/utils/helpers';
 import { ROUTES } from '@/utils/constants';
-import Button from '../common/ui/Button';
 import { useAuth } from '@/context/MongoAuthContext';
 import notificationAPI from '@/services/api/notificationAPI';
 import financialAPI from '@/services/api/financialAPI';
 
 export const Sidebar = ({ isOpen, onToggle, isCollapsed, onCollapseToggle }) => {
-  const { logout, isCustomer, isSeller, user } = useAuth();
+  const { logout, isCustomer, isSeller, user, enabledModules, hasCapability } = useAuth();
   const isFieldAgent = user?.role === 'field_agent';
   const isSalesman = user?.role === 'salesman';
+  const isEmployee = user?.role === 'employee';
+  const isTeamLead = user?.role === 'team_lead';
   const navigate = useNavigate();
   const location = useLocation();
   const isCustomerRoute = location.pathname.startsWith('/customer-portal');
@@ -81,58 +82,117 @@ export const Sidebar = ({ isOpen, onToggle, isCollapsed, onCollapseToggle }) => 
     ? [
       { name: 'Salesman Portal', icon: MapPinned, path: ROUTES.SALESMAN },
     ]
+    : isEmployee
+    ? [
+      {
+        name: 'Employee Workspace',
+        items: [
+          { name: 'My Control Centre', icon: Gauge, path: ROUTES.CONTROL_CENTRE },
+          { name: 'Notifications', icon: Bell, path: ROUTES.NOTIFICATIONS },
+          { name: 'Settings', icon: Settings, path: ROUTES.SETTINGS },
+        ],
+      },
+    ]
+    : isTeamLead
+    ? [
+      {
+        name: 'Team Lead Centre',
+        items: [
+          { name: 'Team Control Centre', icon: Gauge, path: ROUTES.CONTROL_CENTRE },
+          { name: 'CRM Management', icon: Users, path: ROUTES.CRM, moduleKey: 'crm' },
+          { name: 'Logistics & Inventory', icon: Package, path: ROUTES.LOGISTICS, moduleKey: 'logistics' },
+          { name: 'Notifications', icon: Bell, path: ROUTES.NOTIFICATIONS },
+          { name: 'Settings', icon: Settings, path: ROUTES.SETTINGS },
+        ],
+      },
+    ]
     : [
       ...(isCustomerRoute
         ? [{ name: 'Customer Portal', items: customerNavItems }]
         : []),
-      { name: 'Overview', icon: LayoutDashboard, path: ROUTES.DASHBOARD },
       {
-        name: 'CRM & Logistics',
+        name: 'Executive & Command',
         items: [
-          { name: 'Salesman Tracking', icon: MapPinned, path: ROUTES.SALESMAN_TRACKING },
-          { name: 'Tally Receivables', icon: Zap, path: ROUTES.BRIGHT_CONNECTION },
-          { name: 'CRM Management', icon: Users, path: ROUTES.CRM },
-          { name: 'Logistics & Inventory', icon: Package, path: ROUTES.LOGISTICS },
-          { name: 'Infiverse Monitoring', icon: Cpu, path: ROUTES.INFIVERSE },
-          { name: 'Sampada Dashboard', icon: Activity, path: ROUTES.SAMPADA },
-          { name: 'AI Artha', icon: Sparkles, path: ROUTES.AI_ARTHA },
-          { name: 'Supplier Management', icon: Building2, path: ROUTES.SUPPLIERS },
+          { name: 'Overview', icon: LayoutDashboard, path: ROUTES.DASHBOARD },
+          { name: 'Control Centre', icon: Gauge, path: ROUTES.CONTROL_CENTRE },
+          ...(hasCapability('cxo_suite', 'view')
+            ? [{ name: 'CXO & BIQOS Suite', icon: BarChart3, path: ROUTES.CXO_SUITE }]
+            : []),
+          { name: 'Capabilities Hub', icon: Cpu, path: ROUTES.CAPABILITIES },
+        ],
+      },
+      {
+        name: 'CRM & Field Sales',
+        items: [
+          { name: 'BOS Dashboard', icon: TrendingUp, path: ROUTES.BOS, moduleKey: 'bos' },
+          { name: 'CRM Management', icon: Users, path: ROUTES.CRM, moduleKey: 'crm' },
+          { name: 'Salesman Tracking', icon: MapPinned, path: ROUTES.SALESMAN_TRACKING, moduleKey: 'sales' },
+          { name: 'Tally Receivables', icon: Zap, path: ROUTES.BRIGHT_CONNECTION, moduleKey: 'artha' },
+        ],
+      },
+      {
+        name: 'Inventory & Logistics',
+        items: [
+          { name: 'Logistics & Inventory', icon: Package, path: ROUTES.LOGISTICS, moduleKey: 'logistics' },
           { name: 'Product Catalog', icon: ShoppingCart, path: ROUTES.PRODUCTS },
+          { name: 'Supplier Management', icon: Building2, path: ROUTES.SUPPLIERS },
           { name: 'Supplier Showcase', icon: Store, path: '/showcase' },
           {
             name: 'Sellers & Dispatch',
             icon: Truck,
             path: ROUTES.SELLER_PORTAL,
+            moduleKey: 'logistics',
           },
-        ]
+        ],
+      },
+      {
+        name: 'BHIV Suite',
+        items: [
+          { name: 'AI Artha', icon: Sparkles, path: ROUTES.AI_ARTHA, moduleKey: 'artha' },
+          { name: 'Infiverse Monitoring', icon: Cpu, path: ROUTES.INFIVERSE, moduleKey: 'niyantran' },
+          { name: 'Sampada Dashboard', icon: Activity, path: ROUTES.SAMPADA, moduleKey: 'sampada' },
+        ],
       },
       {
         name: 'AI & Automation',
         items: [
+          { name: 'AI Agents', icon: Bot, path: ROUTES.AGENTS, moduleKey: 'ai_agents' },
+          { name: 'AI Decisions', icon: Brain, path: ROUTES.DECISIONS },
           { name: 'EMS Automation', icon: Mail, path: ROUTES.EMAILS },
           { name: 'RL Learning', icon: GraduationCap, path: ROUTES.LEARNING },
-          { name: 'AI Decisions', icon: Brain, path: ROUTES.DECISIONS },
-          { name: 'AI Agents', icon: Bot, path: ROUTES.AGENTS },
-        ]
+        ],
       },
       {
         name: 'Analytics & Reports',
         items: [
           { name: 'Analytics', icon: BarChart3, path: ROUTES.REPORTS },
-        ]
+        ],
       },
       {
-        name: 'System',
+        name: 'Governance & System',
         items: [
           ...(user?.role === 'super_admin'
             ? [{ name: 'Companies', icon: Building2, path: ROUTES.COMPANIES }]
             : []),
+          ...(['super_admin', 'tenant_owner', 'cxo', 'admin'].includes(user?.role)
+            ? [{ name: 'Org & RBAC', icon: ShieldCheck, path: ROUTES.ORG_GOVERNANCE }]
+            : []),
           { name: 'User Management', icon: UsersRound, path: ROUTES.USERS },
           { name: 'Notifications', icon: Bell, path: ROUTES.NOTIFICATIONS },
           { name: 'Settings', icon: Settings, path: ROUTES.SETTINGS },
-        ]
+        ],
       },
     ];
+
+  const filteredNavigation = navigation
+    .map((section) => {
+      if (!section.items) return section;
+      const visibleItems = section.items.filter(
+        (item) => !enabledModules || !item.moduleKey || enabledModules[item.moduleKey] !== false
+      );
+      return { ...section, items: visibleItems };
+    })
+    .filter((section) => !section.items || section.items.length > 0);
 
   const handleLogout = async () => {
     try {
@@ -215,7 +275,7 @@ export const Sidebar = ({ isOpen, onToggle, isCollapsed, onCollapseToggle }) => 
 
         {/* Navigation */}
         <nav className="flex-1 min-h-0 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-300 dark:scrollbar-thumb-slate-700 scrollbar-track-transparent px-2.5 py-3 space-y-4">
-          {navigation.map((section, idx) => (
+          {filteredNavigation.map((section, idx) => (
             <div key={idx}>
               {section.items ? (
                 // Section with items
@@ -267,28 +327,6 @@ export const Sidebar = ({ isOpen, onToggle, isCollapsed, onCollapseToggle }) => 
         </div>
       </aside>
     </>
-  );
-};
-
-const StatusItem = ({ label, status }) => {
-  const isOnline = status === 'online';
-
-  return (
-    <div className="flex items-center justify-between text-xs">
-      <span className="text-muted-foreground">{label}</span>
-      <div className="flex items-center gap-1.5">
-        <div className={cn(
-          "w-2 h-2 rounded-full",
-          isOnline ? "bg-success animate-pulse" : "bg-destructive"
-        )} />
-        <span className={cn(
-          "font-medium",
-          isOnline ? "text-success" : "text-destructive"
-        )}>
-          {isOnline ? 'Online' : 'Offline'}
-        </span>
-      </div>
-    </div>
   );
 };
 

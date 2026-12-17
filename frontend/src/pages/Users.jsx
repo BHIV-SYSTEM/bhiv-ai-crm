@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   UsersRound,
   Plus,
@@ -41,24 +41,38 @@ import Select from '../components/common/forms/Select';
 import { userAPI } from '../services/api/userAPI';
 import { companyAPI } from '../services/api/companyAPI';
 import { salesmanAPI } from '../services/api/salesmanAPI';
+import { orgAPI } from '../services/api/orgAPI';
 import SalesmanTerritoryPicker from '../components/salesman/SalesmanTerritoryPicker';
 import { useAuth } from '../context/MongoAuthContext';
 
 const ROLE_META = {
-  super_admin: { label: 'Super Admin', variant: 'info', avatarBg: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30' },
-  admin: { label: 'Admin', variant: 'destructive', avatarBg: 'bg-rose-500/15 text-rose-400 border-rose-500/30' },
-  manager: { label: 'Manager', variant: 'info', avatarBg: 'bg-blue-500/15 text-blue-400 border-blue-500/30' },
-  salesman: { label: 'Salesman', variant: 'success', avatarBg: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' },
-  field_agent: { label: 'Field Agent', variant: 'warning', avatarBg: 'bg-amber-500/15 text-amber-400 border-amber-500/30' },
-  seller: { label: 'Seller', variant: 'accent', avatarBg: 'bg-purple-500/15 text-purple-400 border-purple-500/30' },
-  customer: { label: 'Customer', variant: 'secondary', avatarBg: 'bg-slate-500/15 text-slate-300 border-slate-500/30' },
+  super_admin: { label: 'Platform Super Admin', variant: 'info', avatarBg: 'bg-indigo-500/15 text-indigo-400 border-indigo-500/30', rank: 100 },
+  tenant_owner: { label: 'Tenant Owner', variant: 'info', avatarBg: 'bg-violet-500/15 text-violet-400 border-violet-500/30', rank: 90 },
+  cxo: { label: 'CXO / Executive', variant: 'destructive', avatarBg: 'bg-fuchsia-500/15 text-fuchsia-400 border-fuchsia-500/30', rank: 80 },
+  admin: { label: 'Admin', variant: 'destructive', avatarBg: 'bg-rose-500/15 text-rose-400 border-rose-500/30', rank: 80 },
+  dept_manager: { label: 'Dept Manager', variant: 'info', avatarBg: 'bg-cyan-500/15 text-cyan-400 border-cyan-500/30', rank: 60 },
+  manager: { label: 'Manager', variant: 'info', avatarBg: 'bg-blue-500/15 text-blue-400 border-blue-500/30', rank: 60 },
+  team_lead: { label: 'Team Lead', variant: 'accent', avatarBg: 'bg-teal-500/15 text-teal-400 border-teal-500/30', rank: 40 },
+  employee: { label: 'Employee / Agent', variant: 'success', avatarBg: 'bg-lime-500/15 text-lime-400 border-lime-500/30', rank: 20 },
+  salesman: { label: 'Salesman', variant: 'success', avatarBg: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30', rank: 20 },
+  field_agent: { label: 'Field Agent', variant: 'warning', avatarBg: 'bg-amber-500/15 text-amber-400 border-amber-500/30', rank: 20 },
+  seller: { label: 'Seller', variant: 'accent', avatarBg: 'bg-purple-500/15 text-purple-400 border-purple-500/30', rank: 20 },
+  dealer: { label: 'Dealer', variant: 'primary', avatarBg: 'bg-sky-500/15 text-sky-400 border-sky-500/30', rank: 10 },
+  customer: { label: 'Customer', variant: 'secondary', avatarBg: 'bg-slate-500/15 text-slate-300 border-slate-500/30', rank: 10 },
 };
 
 const BASE_ROLE_OPTIONS = [
-  { value: 'salesman', label: 'Salesman (Field Sales & 500m Check-In)' },
-  { value: 'manager', label: 'Manager (Operations & Reviews)' },
+  { value: 'tenant_owner', label: 'Tenant Owner / Company Super Admin' },
+  { value: 'cxo', label: 'CXO / Executive Admin' },
   { value: 'admin', label: 'Admin (Company Administrator)' },
+  { value: 'dept_manager', label: 'Department Manager' },
+  { value: 'manager', label: 'Manager (Operations & Reviews)' },
+  { value: 'team_lead', label: 'Team Lead' },
+  { value: 'employee', label: 'Employee / Agent' },
+  { value: 'salesman', label: 'Salesman (Field Sales & Geofence Check-In)' },
+  { value: 'field_agent', label: 'Field Agent' },
   { value: 'seller', label: 'Seller (Shipping Partner)' },
+  { value: 'dealer', label: 'Dealer (B2B Shop Account)' },
   { value: 'customer', label: 'Customer (Portal User)' },
 ];
 
@@ -110,6 +124,8 @@ export const Users = () => {
   const [selectedUser, setSelectedUser] = useState(null);
   const [showPassword, setShowPassword] = useState(false);
   const [availableAreas, setAvailableAreas] = useState([]);
+  const [departments, setDepartments] = useState([]);
+  const [teams, setTeams] = useState([]);
 
   const [userForm, setUserForm] = useState({
     username: '',
@@ -117,30 +133,50 @@ export const Users = () => {
     password: '',
     role: 'salesman',
     tenant_id: '',
+    departmentId: '',
+    teamId: '',
+    jobTitle: '',
     isActive: true,
     assignedAreas: [],
     territoryLocation: { label: '', lat: '', lng: '', radiusKm: 5 },
+    shopDetails: { shopName: '', phone: '', gstNumber: '', address: '' },
   });
 
   const roleOptions = useMemo(() => {
-    if (!isSuperAdmin) return BASE_ROLE_OPTIONS;
-    return [
-      { value: 'admin', label: 'Admin (Company Administrator)' },
-      { value: 'super_admin', label: 'Super Admin (Platform Owner)' },
-      ...BASE_ROLE_OPTIONS.filter((o) => o.value !== 'admin'),
-    ];
-  }, [isSuperAdmin]);
+    if (isSuperAdmin) {
+      return [
+        { value: 'super_admin', label: 'Platform Super Admin' },
+        ...BASE_ROLE_OPTIONS,
+      ];
+    }
+    const actorRank = ROLE_META[currentUser?.role]?.rank || 0;
+    const allowed = BASE_ROLE_OPTIONS.filter((o) => {
+      const targetRank = ROLE_META[o.value]?.rank || 0;
+      if (selectedUser && o.value === selectedUser.role) return true;
+      return targetRank < actorRank;
+    });
+    return allowed;
+  }, [isSuperAdmin, currentUser?.role, selectedUser]);
 
   const fetchUsers = useCallback(async (silent = false) => {
     try {
       if (!silent) setLoading(true);
 
-      const [response, myCompRes, companiesRes, shopsRes] = await Promise.all([
+      const [response, myCompRes, companiesRes, shopsRes, deptsRes, teamsRes] = await Promise.all([
         userAPI.getUsers({ limit: 500 }),
         companyAPI.getMyCompany().catch(() => null),
         isSuperAdmin ? companyAPI.getCompanies().catch(() => null) : Promise.resolve(null),
         salesmanAPI.adminGetShops().catch(() => null),
+        orgAPI.getDepartments().catch(() => null),
+        orgAPI.getTeams().catch(() => null),
       ]);
+
+      if (deptsRes?.data?.data?.departments) {
+        setDepartments(deptsRes.data.data.departments);
+      }
+      if (teamsRes?.data?.data?.teams) {
+        setTeams(teamsRes.data.data.teams);
+      }
 
       if (myCompRes?.data?.data?.company) {
         setMyCompany(myCompRes.data.data.company);
@@ -180,8 +216,14 @@ export const Users = () => {
           role: u.role || 'customer',
           tenant_id: u.tenant_id || '',
           companyName: u.companyName || u.tenant_id || 'Workspace',
+          departmentId: u.departmentId?._id || u.departmentId || '',
+          departmentName: u.departmentId?.name || '',
+          teamId: u.teamId?._id || u.teamId || '',
+          teamName: u.teamId?.name || '',
+          jobTitle: u.jobTitle || '',
           assignedAreas: Array.isArray(u.assignedAreas) ? u.assignedAreas : [],
           territoryLocation: u.territoryLocation || null,
+          shopDetails: u.shopDetails || { shopName: '', phone: '', gstNumber: '', address: '' },
           status: u.isActive !== false ? 'active' : 'inactive',
           isActive: u.isActive !== false,
           lastLogin: u.lastLogin ? new Date(u.lastLogin) : null,
@@ -215,13 +257,35 @@ export const Users = () => {
     const total = users.length;
     const active = users.filter((u) => u.isActive).length;
     const superAdmins = users.filter((u) => u.role === 'super_admin').length;
+    const tenantOwners = users.filter((u) => u.role === 'tenant_owner').length;
+    const cxos = users.filter((u) => u.role === 'cxo').length;
     const admins = users.filter((u) => u.role === 'admin').length;
+    const deptManagers = users.filter((u) => u.role === 'dept_manager').length;
     const managers = users.filter((u) => u.role === 'manager').length;
+    const teamLeads = users.filter((u) => u.role === 'team_lead').length;
+    const employees = users.filter((u) => u.role === 'employee').length;
     const salesmen = users.filter((u) => u.role === 'salesman').length;
     const fieldAgents = users.filter((u) => u.role === 'field_agent').length;
     const sellers = users.filter((u) => u.role === 'seller').length;
+    const dealers = users.filter((u) => u.role === 'dealer').length;
     const customers = users.filter((u) => u.role === 'customer').length;
-    return { total, active, superAdmins, admins, managers, salesmen, fieldAgents, sellers, customers };
+    return {
+      total,
+      active,
+      superAdmins,
+      tenantOwners,
+      cxos,
+      admins,
+      deptManagers,
+      managers,
+      teamLeads,
+      employees,
+      salesmen,
+      fieldAgents,
+      sellers,
+      dealers,
+      customers,
+    };
   }, [users]);
 
   const filteredUsers = useMemo(() => {
@@ -260,9 +324,13 @@ export const Users = () => {
       password: '',
       role: defaultRole,
       tenant_id: defaultTenant,
+      departmentId: '',
+      teamId: '',
+      jobTitle: '',
       isActive: true,
       assignedAreas: [],
       territoryLocation: { label: '', lat: '', lng: '', radiusKm: 5 },
+      shopDetails: { shopName: '', phone: '', gstNumber: '', address: '' },
     });
     setShowAddModal(true);
   };
@@ -289,6 +357,9 @@ export const Users = () => {
         email: userForm.email.trim(),
         password: userForm.password,
         role: userForm.role,
+        departmentId: userForm.departmentId || null,
+        teamId: userForm.teamId || null,
+        jobTitle: userForm.jobTitle?.trim() || '',
         ...(isSuperAdmin && userForm.role !== 'super_admin' && userForm.tenant_id
           ? { tenant_id: userForm.tenant_id }
           : {}),
@@ -296,6 +367,16 @@ export const Users = () => {
           ? {
               assignedAreas: userForm.assignedAreas,
               territoryLocation: userForm.territoryLocation,
+            }
+          : {}),
+        ...(userForm.role === 'customer' || userForm.role === 'dealer'
+          ? {
+              shopDetails: {
+                shopName: userForm.shopDetails?.shopName?.trim() || '',
+                phone: userForm.shopDetails?.phone?.trim() || '',
+                gstNumber: userForm.shopDetails?.gstNumber?.trim().toUpperCase() || '',
+                address: userForm.shopDetails?.address?.trim() || '',
+              },
             }
           : {}),
       };
@@ -326,9 +407,13 @@ export const Users = () => {
       password: '',
       role: { operator: 'manager', user: 'customer' }[user.role] || user.role,
       tenant_id: user.tenant_id || '',
+      departmentId: user.departmentId || '',
+      teamId: user.teamId || '',
+      jobTitle: user.jobTitle || '',
       isActive: user.isActive,
       assignedAreas: Array.isArray(user.assignedAreas) ? user.assignedAreas : [],
       territoryLocation: user.territoryLocation || { label: '', lat: '', lng: '', radiusKm: 5 },
+      shopDetails: user.shopDetails || { shopName: '', phone: '', gstNumber: '', address: '' },
     });
     setShowEditModal(true);
   };
@@ -347,6 +432,9 @@ export const Users = () => {
         ...(userForm.email.trim() && { email: userForm.email.trim() }),
         ...(userForm.password && { password: userForm.password }),
         ...(userForm.role && { role: userForm.role }),
+        departmentId: userForm.departmentId || null,
+        teamId: userForm.teamId || null,
+        jobTitle: userForm.jobTitle?.trim() || '',
         ...(isSuperAdmin && userForm.role !== 'super_admin' && userForm.tenant_id
           ? { tenant_id: userForm.tenant_id }
           : {}),
@@ -354,6 +442,16 @@ export const Users = () => {
           ? {
               assignedAreas: userForm.assignedAreas,
               territoryLocation: userForm.territoryLocation,
+            }
+          : {}),
+        ...(userForm.role === 'customer' || userForm.role === 'dealer'
+          ? {
+              shopDetails: {
+                shopName: userForm.shopDetails?.shopName?.trim() || '',
+                phone: userForm.shopDetails?.phone?.trim() || '',
+                gstNumber: userForm.shopDetails?.gstNumber?.trim().toUpperCase() || '',
+                address: userForm.shopDetails?.address?.trim() || '',
+              },
             }
           : {}),
         isActive: userForm.isActive,
@@ -429,10 +527,16 @@ export const Users = () => {
     ...(isSuperAdmin
       ? [{ id: 'super_admin', label: 'Super Admin', count: metrics.superAdmins }]
       : []),
-    { id: 'salesman', label: 'Salesman', count: metrics.salesmen },
+    ...(metrics.tenantOwners > 0 ? [{ id: 'tenant_owner', label: 'Tenant Owner', count: metrics.tenantOwners }] : []),
+    ...(metrics.cxos > 0 ? [{ id: 'cxo', label: 'CXO', count: metrics.cxos }] : []),
     { id: 'admin', label: 'Admin', count: metrics.admins },
+    ...(metrics.deptManagers > 0 ? [{ id: 'dept_manager', label: 'Dept Manager', count: metrics.deptManagers }] : []),
     { id: 'manager', label: 'Manager', count: metrics.managers },
+    ...(metrics.teamLeads > 0 ? [{ id: 'team_lead', label: 'Team Lead', count: metrics.teamLeads }] : []),
+    ...(metrics.employees > 0 ? [{ id: 'employee', label: 'Employee', count: metrics.employees }] : []),
+    { id: 'salesman', label: 'Salesman', count: metrics.salesmen },
     { id: 'seller', label: 'Seller', count: metrics.sellers },
+    { id: 'dealer', label: 'Dealer', count: metrics.dealers },
     { id: 'customer', label: 'Customer', count: metrics.customers },
   ];
 
@@ -484,7 +588,7 @@ export const Users = () => {
               </p>
               <p className="text-3xl font-bold font-heading mt-1.5">{metrics.total}</p>
               <p className="text-xs text-muted-foreground mt-1">
-                {metrics.customers} customers • {metrics.sellers} sellers
+                {metrics.dealers} dealers • {metrics.customers} customers • {metrics.sellers} sellers
               </p>
             </div>
             <div className="w-11 h-11 rounded-xl bg-blue-500/15 border border-blue-500/25 flex items-center justify-center text-blue-500 flex-shrink-0">
@@ -537,13 +641,13 @@ export const Users = () => {
           <CardContent className="p-5 flex items-center justify-between gap-3">
             <div>
               <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                Admins & Managers
+                Leadership &amp; Managers
               </p>
               <p className="text-3xl font-bold font-heading mt-1.5">
-                {metrics.admins + metrics.managers}
+                {metrics.tenantOwners + metrics.cxos + metrics.admins + metrics.deptManagers + metrics.managers + metrics.teamLeads}
               </p>
               <p className="text-xs text-muted-foreground mt-1">
-                {metrics.admins} admins • {metrics.managers} managers
+                {metrics.tenantOwners + metrics.cxos + metrics.admins} execs · {metrics.deptManagers + metrics.managers + metrics.teamLeads} leads
               </p>
             </div>
             <div className="w-11 h-11 rounded-xl bg-rose-500/15 border border-rose-500/25 flex items-center justify-center text-rose-500 flex-shrink-0">
@@ -772,6 +876,11 @@ export const Users = () => {
                         <TableCell className="whitespace-nowrap">
                           <div className="flex flex-col items-start gap-1">
                             <Badge variant={meta.variant}>{meta.label}</Badge>
+                            {(u.departmentName || u.teamName || u.jobTitle) && (
+                              <span className="text-[10px] text-muted-foreground">
+                                {[u.jobTitle, u.departmentName, u.teamName].filter(Boolean).join(' · ')}
+                              </span>
+                            )}
                             {u.role === 'salesman' && (u.assignedAreas?.length > 0 || u.territoryLocation?.label) && (
                               <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-500">
                                 <MapPin className="h-3 w-3 shrink-0" />
@@ -927,6 +1036,7 @@ export const Users = () => {
           <Input
             label="Email Address"
             type="email"
+            autoComplete="off"
             value={userForm.email}
             onChange={(e) => setUserForm({ ...userForm, email: e.target.value })}
             placeholder="e.g. rahul.sales@company.com"
@@ -952,6 +1062,7 @@ export const Users = () => {
             <div className="relative">
               <input
                 type={showPassword ? 'text' : 'password'}
+                autoComplete="new-password"
                 value={userForm.password}
                 onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
                 placeholder="Minimum 6 characters"
@@ -975,6 +1086,37 @@ export const Users = () => {
             options={roleOptions}
           />
 
+          {userForm.role !== 'super_admin' && userForm.role !== 'customer' && userForm.role !== 'dealer' && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <Select
+                label="Department (Optional)"
+                value={userForm.departmentId}
+                onChange={(e) => setUserForm({ ...userForm, departmentId: e.target.value, teamId: '' })}
+                options={[
+                  { value: '', label: 'Unassigned' },
+                  ...departments.map((d) => ({ value: d._id, label: `${d.name} (${d.code})` })),
+                ]}
+              />
+              <Select
+                label="Team (Optional)"
+                value={userForm.teamId}
+                onChange={(e) => setUserForm({ ...userForm, teamId: e.target.value })}
+                options={[
+                  { value: '', label: 'Unassigned' },
+                  ...teams
+                    .filter((t) => !userForm.departmentId || String(t.departmentId?._id || t.departmentId) === String(userForm.departmentId))
+                    .map((t) => ({ value: t._id, label: `${t.name} (${t.code})` })),
+                ]}
+              />
+              <Input
+                label="Job Title (Optional)"
+                value={userForm.jobTitle}
+                onChange={(e) => setUserForm({ ...userForm, jobTitle: e.target.value })}
+                placeholder="e.g. Regional Head"
+              />
+            </div>
+          )}
+
           {isSuperAdmin && userForm.role !== 'super_admin' && companies.length > 0 && (
             <Select
               label="Company Workspace"
@@ -985,6 +1127,60 @@ export const Users = () => {
                 label: `${c.name} (${c.code})`,
               }))}
             />
+          )}
+
+          {(userForm.role === 'customer' || userForm.role === 'dealer') && (
+            <div className="space-y-3 p-3.5 rounded-xl border border-border bg-muted/20">
+              <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                Shop / Dealer Details (Used for Unified Dealer Matching)
+              </p>
+              <Input
+                label="Shop Name"
+                value={userForm.shopDetails?.shopName || ''}
+                onChange={(e) =>
+                  setUserForm((prev) => ({
+                    ...prev,
+                    shopDetails: { ...(prev.shopDetails || {}), shopName: e.target.value },
+                  }))
+                }
+                placeholder="e.g. A1 COLLECTION VILEPARLE (EVM)"
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label="Phone"
+                  value={userForm.shopDetails?.phone || ''}
+                  onChange={(e) =>
+                    setUserForm((prev) => ({
+                      ...prev,
+                      shopDetails: { ...(prev.shopDetails || {}), phone: e.target.value },
+                    }))
+                  }
+                  placeholder="e.g. +91 98201 00101"
+                />
+                <Input
+                  label="GSTIN (Optional)"
+                  value={userForm.shopDetails?.gstNumber || ''}
+                  onChange={(e) =>
+                    setUserForm((prev) => ({
+                      ...prev,
+                      shopDetails: { ...(prev.shopDetails || {}), gstNumber: e.target.value },
+                    }))
+                  }
+                  placeholder="e.g. 27ABCDE1234F1Z5"
+                />
+              </div>
+              <Input
+                label="Shop Address (Optional)"
+                value={userForm.shopDetails?.address || ''}
+                onChange={(e) =>
+                  setUserForm((prev) => ({
+                    ...prev,
+                    shopDetails: { ...(prev.shopDetails || {}), address: e.target.value },
+                  }))
+                }
+                placeholder="Shop address"
+              />
+            </div>
           )}
 
           {userForm.role === 'salesman' && (
@@ -1071,6 +1267,37 @@ export const Users = () => {
             options={roleOptions}
           />
 
+          {userForm.role !== 'super_admin' && userForm.role !== 'customer' && userForm.role !== 'dealer' && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <Select
+                label="Department (Optional)"
+                value={userForm.departmentId}
+                onChange={(e) => setUserForm({ ...userForm, departmentId: e.target.value, teamId: '' })}
+                options={[
+                  { value: '', label: 'Unassigned' },
+                  ...departments.map((d) => ({ value: d._id, label: `${d.name} (${d.code})` })),
+                ]}
+              />
+              <Select
+                label="Team (Optional)"
+                value={userForm.teamId}
+                onChange={(e) => setUserForm({ ...userForm, teamId: e.target.value })}
+                options={[
+                  { value: '', label: 'Unassigned' },
+                  ...teams
+                    .filter((t) => !userForm.departmentId || String(t.departmentId?._id || t.departmentId) === String(userForm.departmentId))
+                    .map((t) => ({ value: t._id, label: `${t.name} (${t.code})` })),
+                ]}
+              />
+              <Input
+                label="Job Title (Optional)"
+                value={userForm.jobTitle}
+                onChange={(e) => setUserForm({ ...userForm, jobTitle: e.target.value })}
+                placeholder="e.g. Regional Head"
+              />
+            </div>
+          )}
+
           {isSuperAdmin && userForm.role !== 'super_admin' && companies.length > 0 && (
             <Select
               label="Company Workspace"
@@ -1081,6 +1308,60 @@ export const Users = () => {
                 label: `${c.name} (${c.code})`,
               }))}
             />
+          )}
+
+          {(userForm.role === 'customer' || userForm.role === 'dealer') && (
+            <div className="space-y-3 p-3.5 rounded-xl border border-border bg-muted/20">
+              <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                Shop / Dealer Details
+              </p>
+              <Input
+                label="Shop Name"
+                value={userForm.shopDetails?.shopName || ''}
+                onChange={(e) =>
+                  setUserForm((prev) => ({
+                    ...prev,
+                    shopDetails: { ...(prev.shopDetails || {}), shopName: e.target.value },
+                  }))
+                }
+                placeholder="Shop name"
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label="Phone"
+                  value={userForm.shopDetails?.phone || ''}
+                  onChange={(e) =>
+                    setUserForm((prev) => ({
+                      ...prev,
+                      shopDetails: { ...(prev.shopDetails || {}), phone: e.target.value },
+                    }))
+                  }
+                  placeholder="+91 ..."
+                />
+                <Input
+                  label="GSTIN"
+                  value={userForm.shopDetails?.gstNumber || ''}
+                  onChange={(e) =>
+                    setUserForm((prev) => ({
+                      ...prev,
+                      shopDetails: { ...(prev.shopDetails || {}), gstNumber: e.target.value },
+                    }))
+                  }
+                  placeholder="GSTIN"
+                />
+              </div>
+              <Input
+                label="Shop Address"
+                value={userForm.shopDetails?.address || ''}
+                onChange={(e) =>
+                  setUserForm((prev) => ({
+                    ...prev,
+                    shopDetails: { ...(prev.shopDetails || {}), address: e.target.value },
+                  }))
+                }
+                placeholder="Shop address"
+              />
+            </div>
           )}
 
           {userForm.role === 'salesman' && (

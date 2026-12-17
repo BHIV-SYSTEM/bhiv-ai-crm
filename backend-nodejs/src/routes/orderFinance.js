@@ -3,6 +3,7 @@ import { protect } from '../middleware/auth.js';
 import Order from '../models/Order.js';
 import ArthaEventLog from '../models/ArthaEventLog.js';
 import { callArtha } from '../services/arthaBridge.service.js';
+import { isBuyerRole } from '../config/constants.js';
 
 const router = Router();
 router.use(protect);
@@ -14,7 +15,7 @@ router.get('/:orderId', async (req, res) => {
       return res.status(404).json({ success: false, message: 'Order not found' });
     }
 
-    const isCustomer = req.user?.role === 'customer';
+    const isCustomer = isBuyerRole(req.user?.role);
     const isOwner = String(order.customerId) === String(req.user?._id);
     if (isCustomer && !isOwner) {
       return res.status(403).json({ success: false, message: 'Forbidden' });

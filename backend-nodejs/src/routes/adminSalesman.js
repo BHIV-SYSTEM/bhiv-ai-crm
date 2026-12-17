@@ -1,10 +1,21 @@
 import express from 'express';
 import SalesmanVisit from '../models/SalesmanVisit.js';
 import User from '../models/User.js';
+import Company from '../models/Company.js';
+import Dealer from '../models/Dealer.js';
+import GeofenceAuditLog from '../models/GeofenceAuditLog.js';
 import { protect } from '../middleware/auth.js';
 import { isAdminOrManager } from '../middleware/authorize.js';
-import { USER_ROLES } from '../config/constants.js';
-import { getPdfShopsList } from '../services/salesmanService.js';
+import { USER_ROLES, DEFAULT_CHECKIN_RADIUS_METERS } from '../config/constants.js';
+import {
+  getDailyReportsForTenant,
+  getMonthlyBusinessSummary,
+} from '../services/salesmanReportService.js';
+import {
+  getPdfShopsList,
+  validateOverrideAgainstCompanyPolicy,
+  recordGeofenceAudit,
+} from '../services/salesmanService.js';
 import {
   loadActiveReceivablesLedger,
   saveActiveReceivablesLedger,
@@ -521,6 +532,332 @@ router.delete('/shops/test-shops', async (req, res) => {
     return res.status(500).json({
       success: false,
       message: error.message || 'Failed to remove test shops.',
+    });
+  }
+});
+
+/**
+ * GET /api/admin/salesman/settings/geofence
+ * Returns company default, mandatory security bounds, config version,
+ * per-salesman and per-dealer overrides, and recent audit history.
+ * Priority: Salesman override -> Dealer override -> Company default -> 500m (subject to Company max/min cap).
+ */
+router.get('/settings/geofence', async (req, res) => {
+  try {
+    const tenantId = resolveRequestTenantId(req);
+    const [company, salesmen, dealers, auditLogs] = await Promise.all([
+      Company.findOne({ tenant_id: tenantId })
+        .select('name tenant_id defaultCheckInRadiusMeters maxCheckInRadiusMeters minCheckInRadiusMeters geofenceConfigVersion')
+        .lean(),
+      User.find({ tenant_id: tenantId, role: USER_ROLES.SALESMAN })
+        .select('name email checkInRadiusMeters isActive')
+        .sort({ name: 1 })
+        .lean(),
+      Dealer.find({ tenant_id: tenantId, isActive: true })
+        .select('name shopName tallyShopId tallyShopCode checkInRadiusMeters')
+        .sort({ name: 1 })
+        .lean(),
+      GeofenceAuditLog.find({ tenant_id: tenantId })
+        .populate('performedBy', 'name email')
+        .populate('salesmanId', 'name email')
+        .populate('dealerId', 'name shopName tallyShopCode')
+        .sort({ createdAt: -1 })
+        .limit(50)
+        .lean(),
+    ]);
+
+    return res.json({
+      success: true,
+      data: {
+        priorityOrder: ['SALESMAN', 'DEALER', 'COMPANY', 'DEFAULT'],
+        configVersion: Number(company?.geofenceConfigVersion || 1),
+        companyDefaultRadiusMeters:
+          Number(company?.defaultCheckInRadiusMeters) || DEFAULT_CHECKIN_RADIUS_METERS,
+        companyMaxRadiusMeters: company?.maxCheckInRadiusMeters ?? null,
+        companyMinRadiusMeters: company?.minCheckInRadiusMeters ?? null,
+        salesmen,
+        dealers,
+        auditLogs,
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to load geofence settings',
+    });
+  }
+});
+
+/**
+ * PUT /api/admin/salesman/settings/geofence
+ * Update the company default GPS check-in radius and/or mandatory security bounds.
+ */
+router.put('/settings/geofence', async (req, res) => {
+  try {
+    const tenantId = resolveRequestTenantId(req);
+    const existingCompany = await Company.findOne({ tenant_id: tenantId });
+    if (!existingCompany) {
+      return res.status(404).json({ success: false, message: 'Company workspace not found.' });
+    }
+
+    const prevSnapshot = {
+      defaultCheckInRadiusMeters: existingCompany.defaultCheckInRadiusMeters,
+      maxCheckInRadiusMeters: existingCompany.maxCheckInRadiusMeters,
+      minCheckInRadiusMeters: existingCompany.minCheckInRadiusMeters,
+    };
+
+    let nextDefault = existingCompany.defaultCheckInRadiusMeters || DEFAULT_CHECKIN_RADIUS_METERS;
+    if (req.body?.defaultCheckInRadiusMeters !== undefined || req.body?.radiusMeters !== undefined) {
+      const r = Number(req.body?.defaultCheckInRadiusMeters ?? req.body?.radiusMeters);
+      if (!Number.isFinite(r) || r < 10 || r > 50000) {
+        return res.status(400).json({
+          success: false,
+          message: 'Default check-in radius must be between 10 and 50,000 meters.',
+        });
+      }
+      nextDefault = Math.round(r);
+    }
+
+    let nextMax = existingCompany.maxCheckInRadiusMeters ?? null;
+    if (req.body?.maxCheckInRadiusMeters !== undefined) {
+      const rawMax = req.body.maxCheckInRadiusMeters;
+      if (rawMax === null || rawMax === '') {
+        nextMax = null;
+      } else {
+        const m = Number(rawMax);
+        if (!Number.isFinite(m) || m < 10 || m > 50000) {
+          return res.status(400).json({
+            success: false,
+            message: 'Mandatory max radius must be between 10 and 50,000 meters.',
+          });
+        }
+        nextMax = Math.round(m);
+      }
+    }
+
+    let nextMin = existingCompany.minCheckInRadiusMeters ?? null;
+    if (req.body?.minCheckInRadiusMeters !== undefined) {
+      const rawMin = req.body.minCheckInRadiusMeters;
+      if (rawMin === null || rawMin === '') {
+        nextMin = null;
+      } else {
+        const mn = Number(rawMin);
+        if (!Number.isFinite(mn) || mn < 10 || mn > 50000) {
+          return res.status(400).json({
+            success: false,
+            message: 'Minimum security radius must be between 10 and 50,000 meters.',
+          });
+        }
+        nextMin = Math.round(mn);
+      }
+    }
+
+    if (nextMax !== null && nextMin !== null && nextMin > nextMax) {
+      return res.status(400).json({
+        success: false,
+        message: 'Minimum security radius cannot exceed mandatory maximum radius.',
+      });
+    }
+    if (nextMax !== null && nextDefault > nextMax) {
+      return res.status(400).json({
+        success: false,
+        message: `Company default (${nextDefault}m) cannot exceed mandatory maximum radius (${nextMax}m).`,
+      });
+    }
+    if (nextMin !== null && nextDefault < nextMin) {
+      return res.status(400).json({
+        success: false,
+        message: `Company default (${nextDefault}m) cannot be below minimum security radius (${nextMin}m).`,
+      });
+    }
+
+    const nextVersion = Number(existingCompany.geofenceConfigVersion || 1) + 1;
+    existingCompany.defaultCheckInRadiusMeters = nextDefault;
+    existingCompany.maxCheckInRadiusMeters = nextMax;
+    existingCompany.minCheckInRadiusMeters = nextMin;
+    existingCompany.geofenceConfigVersion = nextVersion;
+    await existingCompany.save();
+
+    await recordGeofenceAudit({
+      tenant_id: tenantId,
+      eventType: 'CONFIG_CHANGE',
+      action: 'COMPANY_GEOFENCE_UPDATED',
+      configVersion: nextVersion,
+      appliedLevel: 'COMPANY',
+      effectiveRadiusMeters: nextDefault,
+      companyMaxRadiusMeters: nextMax,
+      companyMinRadiusMeters: nextMin,
+      previousValue: prevSnapshot,
+      newValue: {
+        defaultCheckInRadiusMeters: nextDefault,
+        maxCheckInRadiusMeters: nextMax,
+        minCheckInRadiusMeters: nextMin,
+      },
+      performedBy: req.user._id,
+      note: req.body?.note || `Updated company geofence policy (v${nextVersion})`,
+    });
+
+    return res.json({
+      success: true,
+      message: `Company GPS policy updated (v${nextVersion}): default ${nextDefault}m${
+        nextMax ? `, max cap ${nextMax}m` : ''
+      }.`,
+      data: {
+        configVersion: nextVersion,
+        defaultCheckInRadiusMeters: nextDefault,
+        maxCheckInRadiusMeters: nextMax,
+        minCheckInRadiusMeters: nextMin,
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to update company geofence radius.',
+    });
+  }
+});
+
+/**
+ * PUT /api/admin/salesman/:salesmanId/geofence
+ * Set or clear a per-salesman GPS check-in radius override (enforces company security cap).
+ */
+router.put('/:salesmanId/geofence', async (req, res) => {
+  try {
+    const salesman = await User.findById(req.params.salesmanId);
+    if (!salesman || salesman.role !== USER_ROLES.SALESMAN) {
+      return res.status(404).json({ success: false, message: 'Salesman not found.' });
+    }
+    if (!canAccessTenantDoc(req, salesman)) {
+      return res.status(403).json({ success: false, message: 'Forbidden' });
+    }
+
+    const tenantId = salesman.tenant_id || resolveRequestTenantId(req);
+    const company = await Company.findOne({ tenant_id: tenantId });
+    const prevValue = salesman.checkInRadiusMeters ?? null;
+
+    const raw = req.body?.checkInRadiusMeters ?? req.body?.radiusMeters;
+    if (raw === null || raw === '') {
+      salesman.checkInRadiusMeters = null;
+    } else {
+      const check = validateOverrideAgainstCompanyPolicy({ radiusMeters: raw, company });
+      if (!check.ok) {
+        return res.status(400).json({ success: false, message: check.message });
+      }
+      salesman.checkInRadiusMeters = check.radiusMeters;
+    }
+
+    await salesman.save();
+    let nextVersion = Number(company?.geofenceConfigVersion || 1);
+    if (company) {
+      nextVersion += 1;
+      company.geofenceConfigVersion = nextVersion;
+      await company.save();
+    }
+
+    await recordGeofenceAudit({
+      tenant_id: tenantId,
+      eventType: 'CONFIG_CHANGE',
+      action: salesman.checkInRadiusMeters ? 'SALESMAN_OVERRIDE_SET' : 'SALESMAN_OVERRIDE_CLEARED',
+      configVersion: nextVersion,
+      appliedLevel: 'SALESMAN',
+      effectiveRadiusMeters: salesman.checkInRadiusMeters,
+      companyMaxRadiusMeters: company?.maxCheckInRadiusMeters ?? null,
+      companyMinRadiusMeters: company?.minCheckInRadiusMeters ?? null,
+      previousValue: prevValue,
+      newValue: salesman.checkInRadiusMeters,
+      salesmanId: salesman._id,
+      performedBy: req.user._id,
+      note: req.body?.note || `Salesman override updated for ${salesman.name}`,
+    });
+
+    return res.json({
+      success: true,
+      message: salesman.checkInRadiusMeters
+        ? `Salesman check-in radius override set to ${salesman.checkInRadiusMeters}m (v${nextVersion}).`
+        : `Cleared check-in radius override for ${salesman.name} (v${nextVersion}).`,
+      data: {
+        salesmanId: salesman._id,
+        checkInRadiusMeters: salesman.checkInRadiusMeters,
+        configVersion: nextVersion,
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to update salesman geofence radius.',
+    });
+  }
+});
+
+/**
+ * GET /api/admin/salesman/geofence/audit
+ * Query geofence config & check-in evaluation audit trail.
+ */
+router.get('/geofence/audit', async (req, res) => {
+  try {
+    const tenantId = resolveRequestTenantId(req);
+    const { eventType, limit = 100 } = req.query;
+    const query = { tenant_id: tenantId };
+    if (eventType) query.eventType = String(eventType).toUpperCase();
+
+    const logs = await GeofenceAuditLog.find(query)
+      .populate('performedBy', 'name email')
+      .populate('salesmanId', 'name email')
+      .populate('dealerId', 'name shopName tallyShopCode')
+      .sort({ createdAt: -1 })
+      .limit(Math.min(500, Math.max(1, Number(limit) || 100)))
+      .lean();
+
+    return res.json({
+      success: true,
+      data: { auditLogs: logs },
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to load geofence audit logs',
+    });
+  }
+});
+
+/**
+ * GET /api/admin/salesman/reports/daily?date=YYYY-MM-DD
+ * Live daily reports for all salesmen in the company.
+ */
+router.get('/reports/daily', async (req, res) => {
+  try {
+    const tenantId = resolveRequestTenantId(req);
+    const { date } = req.query;
+    const reports = await getDailyReportsForTenant({ tenantId, dateKey: date });
+    return res.json({
+      success: true,
+      data: { reports },
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to generate daily reports.',
+    });
+  }
+});
+
+/**
+ * GET /api/admin/salesman/reports/monthly?month=YYYY-MM
+ * Monthly business summary per salesman: sales, collections, orders, and visits.
+ */
+router.get('/reports/monthly', async (req, res) => {
+  try {
+    const tenantId = resolveRequestTenantId(req);
+    const { month } = req.query;
+    const summary = await getMonthlyBusinessSummary({ tenantId, monthKey: month });
+    return res.json({
+      success: true,
+      data: summary,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to generate monthly business summary.',
     });
   }
 });

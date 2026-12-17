@@ -1,4 +1,3 @@
-import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/MongoAuthContext';
 import { Loader2 } from 'lucide-react';
@@ -29,8 +28,8 @@ const ProtectedRoute = ({ children }) => {
   const isFieldAgentPortal = path.startsWith('/field-agent');
   const isSalesmanPortal = path.startsWith('/salesman');
 
-  // Customers are RESTRICTED to the customer portal only
-  if (role === 'customer' && !isCustomerPortal) {
+  // Customers and Dealers are RESTRICTED to the buyer/customer portal only
+  if ((role === 'customer' || role === 'dealer') && !isCustomerPortal) {
     return <Navigate to="/customer-portal" replace />;
   }
 
@@ -47,6 +46,29 @@ const ProtectedRoute = ({ children }) => {
   // Salesmen are RESTRICTED to the Salesman Portal only (unless they are staff)
   if (role === 'salesman' && !isSalesmanPortal) {
     return <Navigate to="/salesman" replace />;
+  }
+
+  // Employee / Agent role is scoped to their Employee Control Centre workspace (+ notifications/settings)
+  if (
+    role === 'employee' &&
+    !['/control-centre', '/notifications', '/settings'].some((p) => path.startsWith(p))
+  ) {
+    return <Navigate to="/control-centre" replace />;
+  }
+
+  // Team Lead lands on Control Centre by default and cannot open Executive/Tenant governance pages
+  if (role === 'team_lead') {
+    const blockedForLead = ['/companies', '/org-governance', '/bos', '/users', '/analytics', '/reports'];
+    if (path === '/' || blockedForLead.some((p) => path.startsWith(p))) {
+      return <Navigate to="/control-centre" replace />;
+    }
+  }
+
+  // Department Manager cannot open Platform Companies or Org RBAC Admin governance
+  if (role === 'dept_manager' || role === 'manager') {
+    if (['/companies', '/org-governance'].some((p) => path.startsWith(p))) {
+      return <Navigate to="/control-centre" replace />;
+    }
   }
 
   return children;
