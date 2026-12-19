@@ -15,10 +15,11 @@
   ```
 
 ## 2. Build & Verification Commands
-- **Backend Tests (Customizations, Geofence, RBAC, Control Centres, CXO/BIQOS, PMC):**
+- **Backend Tests (Customizations, Geofence, RBAC, Control Centres, CXO/BIQOS, PMC Lifecycle):**
   ```powershell
   cd backend-nodejs
-  node --test test/clientCustomizations.test.js test/salesmanWorkflow.test.js
+  node --test test/clientCustomizations.test.js test/salesmanWorkflow.test.js test/pmcLifecycle.test.js
+  node --test test/tenantIsolation.test.js
   ```
 - **Frontend Lint & Production Build:**
   ```powershell
@@ -38,4 +39,8 @@
 1. Configure staging `.env` endpoints for external BHIV services (`ARTHA`, `BIQOS_INGEST_URL`, `BUCKET_BASE_URL`, `TANTRA_BASE_URL`) and validate live round-trip webhooks.
 2. Connect the external Agent Builder / Coding Agent status contract into `/api/capabilities/pmc/projects` so `freshnessState` tracks live upstream agent heartbeats.
 3. Have independent QA (`Pritesh`) execute multi-tenant browser E2E sign-off across all 6 role levels against staging MongoDB.
+
+## 5. Rollback Notes (PMC Workflow / Lifecycle Lane)
+- All PMC lifecycle changes are additive and backward-compatible on `ControlTask`, `pmcService.js`, `controlCentre.js`, `capabilities.js`, and `cxoBiqosService.js`.
+- To roll back safely: revert the PMC lifecycle commit (`git revert <commit-sha>`). Existing `ControlTask` documents remain valid; sparse partial unique indexes (`idempotencyKey`, `(sourceSystem, sourceId)`) only apply to documents where those fields are non-empty.
 

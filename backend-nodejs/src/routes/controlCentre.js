@@ -1,6 +1,7 @@
 import express from 'express';
 import { body } from 'express-validator';
 import ControlTask from '../models/ControlTask.js';
+import { Project } from '../models/Project.js';
 import WorkSession from '../models/WorkSession.js';
 import RestockRequest from '../models/RestockRequest.js';
 import Dealer from '../models/Dealer.js';
@@ -18,8 +19,12 @@ import {
   resolveUserOrgScope,
 } from '../services/controlCentreService.js';
 import {
+  isIdempotentTransitionReplay,
   newTraceId,
+  validateAssignmentAndDependencies,
+  validateEvidenceForTransition,
   validateIndependentReviewDecision,
+  validateLifecycleTransition,
 } from '../services/pmcService.js';
 
 const router = express.Router();
@@ -95,10 +100,49 @@ router.post(
         priority = 'MEDIUM',
         dueDate = null,
         dependencies = [],
+        dependsOnTaskIds = [],
         departmentId: requestedDeptId = null,
         teamId: requestedTeamId = null,
         reviewerId = null,
+        projectId = '',
+        milestoneId = '',
+        sourceSystem = 'setu_control_centre',
+        sourceId = '',
+        correlationId = '',
+        traceId: incomingTraceId = '',
+        evidenceRef = '',
+        capabilityRef = null,
       } = req.body;
+
+      const idempotencyKey = String(req.get('Idempotency-Key') || req.body.idempotencyKey || '').trim();
+      const normalizedSourceSystem = String(sourceSystem || 'setu_control_centre').trim();
+      const normalizedSourceId = String(sourceId || '').trim();
+
+      if (idempotencyKey || normalizedSourceId) {
+        const orClauses = [];
+        if (idempotencyKey) orClauses.push({ idempotencyKey });
+        if (normalizedSourceId) {
+          orClauses.push({ sourceSystem: normalizedSourceSystem, sourceId: normalizedSourceId });
+        }
+        const existing = await ControlTask.findOne({
+          tenant_id: tenantId,
+          $or: orClauses,
+        })
+          .populate('assignedTo', 'name email role jobTitle')
+          .populate('assignedBy', 'name email role')
+          .populate('departmentId', 'name code')
+          .populate('teamId', 'name code')
+          .lean();
+
+        if (existing) {
+          return res.status(HTTP_STATUS.OK).json({
+            success: true,
+            idempotentReplay: true,
+            message: 'Task intake already recorded (idempotent replay)',
+            data: { task: existing },
+          });
+        }
+      }
 
       const { department, team } = await resolveUserOrgScope({ user: req.user, tenantId });
       const rank = getRoleRank(req.user.role);
@@ -128,16 +172,35 @@ router.post(
         }
       }
 
-      const traceId = newTraceId('tsk');
+      const traceId = String(incomingTraceId || '').trim() || newTraceId('tsk');
+      const resolvedReviewerId =
+        reviewerId || (String(req.user._id) !== String(assignedTo) ? req.user._id : null);
       const task = await ControlTask.create({
         tenant_id: tenantId,
         departmentId,
         teamId,
+        projectId: String(projectId || '').trim(),
+        milestoneId: String(milestoneId || '').trim(),
         assignedTo,
         assignedBy: req.user._id,
-        reviewerId: reviewerId || req.user._id,
+        reviewerId: resolvedReviewerId,
+        ownerConfirmedAt: assignedTo ? new Date() : null,
+        reviewerConfirmedAt: resolvedReviewerId ? new Date() : null,
         traceId,
-        sourceSystem: 'setu_control_centre',
+        correlationId: String(correlationId || '').trim(),
+        idempotencyKey,
+        sourceSystem: normalizedSourceSystem,
+        sourceId: normalizedSourceId,
+        evidenceRef: String(evidenceRef || '').trim(),
+        capabilityRef:
+          capabilityRef && typeof capabilityRef === 'object'
+            ? {
+                actorType: capabilityRef.actorType === 'AI_AGENT' ? 'AI_AGENT' : 'HUMAN',
+                agentAccountId: capabilityRef.agentAccountId || null,
+                capabilityKey: String(capabilityRef.capabilityKey || 'control_centre').trim(),
+              }
+            : { actorType: 'HUMAN', agentAccountId: null, capabilityKey: 'control_centre' },
+        dependsOnTaskIds: Array.isArray(dependsOnTaskIds) ? dependsOnTaskIds.filter(Boolean) : [],
         title: title.trim(),
         description: String(description || '').trim(),
         priority: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].includes(priority) ? priority : 'MEDIUM',
@@ -152,8 +215,9 @@ router.post(
             toState: 'PENDING',
             actorId: req.user._id,
             actorName: req.user.name || req.user.email || 'Staff',
-            source: 'setu_control_centre',
+            source: normalizedSourceSystem,
             traceId,
+            evidenceRef: String(evidenceRef || '').trim(),
             note: 'Task allocated',
             timestamp: new Date(),
           },
@@ -205,12 +269,71 @@ router.put('/tasks/:id', async (req, res) => {
     }
 
     const { status, submissionNote, blockerReason, escalatedToLevel, approvalNote, evidenceRef } = req.body;
+    const transitionKey = String(req.get('Idempotency-Key') || req.body.transitionKey || '').trim();
+    if (isIdempotentTransitionReplay({ task, transitionKey })) {
+      const replayTask = await ControlTask.findById(task._id)
+        .populate('assignedTo', 'name email role jobTitle')
+        .populate('assignedBy', 'name email role')
+        .populate('departmentId', 'name code')
+        .populate('teamId', 'name code')
+        .lean();
+      return res.json({
+        success: true,
+        idempotentReplay: true,
+        message: 'Task transition already applied (idempotent replay)',
+        data: { task: replayTask },
+      });
+    }
+
     const prevStatus = task.status;
     const transitionTrace = task.traceId || newTraceId('tsk');
     task.traceId = transitionTrace;
 
     if (evidenceRef !== undefined) {
       task.evidenceRef = String(evidenceRef || '').trim();
+    }
+
+    const transitionCheck = validateLifecycleTransition({
+      currentStatus: prevStatus,
+      nextStatus: status,
+    });
+    if (!transitionCheck.allowed) {
+      return res.status(HTTP_STATUS.BAD_REQUEST).json({
+        success: false,
+        code: transitionCheck.code,
+        message: transitionCheck.reason,
+      });
+    }
+
+    if (status === 'IN_PROGRESS') {
+      const depCheck = await validateAssignmentAndDependencies({
+        task,
+        tenantId: task.tenant_id,
+      });
+      if (!depCheck.allowed) {
+        const httpCode =
+          depCheck.code === 'DEPENDENCY_BLOCKED'
+            ? HTTP_STATUS.CONFLICT
+            : HTTP_STATUS.BAD_REQUEST;
+        return res.status(httpCode).json({
+          success: false,
+          code: depCheck.code,
+          message: depCheck.reason,
+          blockingTaskIds: depCheck.blockingTaskIds || [],
+        });
+      }
+    }
+
+    const evidenceCheck = validateEvidenceForTransition({
+      nextStatus: status,
+      evidenceRef: task.evidenceRef,
+    });
+    if (!evidenceCheck.allowed) {
+      return res.status(HTTP_STATUS.BAD_REQUEST).json({
+        success: false,
+        code: evidenceCheck.code,
+        message: evidenceCheck.reason,
+      });
     }
 
     const reviewCheck = validateIndependentReviewDecision({
@@ -235,8 +358,13 @@ router.put('/tasks/:id', async (req, res) => {
         });
       }
       task.status = status;
-      task.approvedBy = req.user._id;
-      task.approvedAt = new Date();
+      if (status === 'APPROVED') {
+        task.approvedBy = req.user._id;
+        task.approvedAt = new Date();
+      }
+      if (status === 'COMPLETED') {
+        task.closedAt = new Date();
+      }
       task.blockedSince = null;
       if (approvalNote !== undefined) task.approvalNote = String(approvalNote).trim();
     } else if (status === 'BLOCKED' || status === 'ESCALATED') {
@@ -282,7 +410,17 @@ router.put('/tasks/:id', async (req, res) => {
       },
     ];
 
+    if (transitionKey) {
+      task.lastTransitionKey = transitionKey;
+    }
+
     await task.save();
+    if (task.projectId) {
+      await Project.updateOne(
+        { id: task.projectId, tenant_id: task.tenant_id },
+        { $set: { lastSyncedAt: new Date() } }
+      );
+    }
     const populated = await ControlTask.findById(task._id)
       .populate('assignedTo', 'name email role jobTitle')
       .populate('assignedBy', 'name email role')

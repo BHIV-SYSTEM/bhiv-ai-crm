@@ -27,7 +27,9 @@ import {
   computePmcHistoricalAndForecast,
   newTraceId,
   resolveFreshnessStatus,
+  validateEvidenceForTransition,
   validateIndependentReviewDecision,
+  validateLifecycleTransition,
 } from '../services/pmcService.js';
 
 const router = express.Router();
@@ -206,17 +208,39 @@ router.get(
         milestoneMap.set(m.project_id, list);
       }
 
+      const taskMap = new Map();
+      for (const t of tasks) {
+        if (!t.projectId) continue;
+        const list = taskMap.get(t.projectId) || [];
+        list.push(t);
+        taskMap.set(t.projectId, list);
+      }
+
       const enriched = projects.map((p) => {
         const pMilestones = milestoneMap.get(p.id) || [];
+        const pTasks = taskMap.get(p.id) || [];
+        const blockedCount = pTasks.filter((t) => ['BLOCKED', 'ESCALATED'].includes(t.status)).length;
+        const submittedCount = pTasks.filter((t) => t.status === 'SUBMITTED').length;
+        const completedCount = pTasks.filter((t) => ['APPROVED', 'COMPLETED'].includes(t.status)).length;
+        const withEvidenceCount = pTasks.filter((t) => Boolean(t.evidenceRef && String(t.evidenceRef).trim())).length;
+
         const freshness = resolveFreshnessStatus({
           lastSyncedAt: p.lastSyncedAt || p.updatedAt,
-          isBlocked: p.status === 'BLOCKED',
-          hasMissingSource: !p.ownerId,
+          isBlocked: p.status === 'BLOCKED' || blockedCount > 0,
+          hasMissingSource: !p.ownerId || !p.sourceId,
         });
         return {
           ...p,
           freshness,
           milestones: pMilestones,
+          taskSummary: {
+            total: pTasks.length,
+            blocked: blockedCount,
+            submitted: submittedCount,
+            completed: completedCount,
+            evidenceCompletenessPct:
+              pTasks.length > 0 ? Math.round((withEvidenceCount / pTasks.length) * 100) : 0,
+          },
         };
       });
 
@@ -552,6 +576,32 @@ router.post(
 
       const { decision = 'VERIFIED', note = '', evidenceRef } = req.body;
       const nextStatus = decision === 'VERIFIED' ? 'APPROVED' : 'BLOCKED';
+      const effectiveEvidence =
+        evidenceRef !== undefined ? String(evidenceRef || '').trim() : task.evidenceRef;
+
+      const transitionCheck = validateLifecycleTransition({
+        currentStatus: task.status,
+        nextStatus,
+      });
+      if (!transitionCheck.allowed) {
+        return res.status(HTTP_STATUS.BAD_REQUEST).json({
+          success: false,
+          code: transitionCheck.code,
+          message: transitionCheck.reason,
+        });
+      }
+
+      const evidenceCheck = validateEvidenceForTransition({
+        nextStatus,
+        evidenceRef: effectiveEvidence,
+      });
+      if (!evidenceCheck.allowed) {
+        return res.status(HTTP_STATUS.BAD_REQUEST).json({
+          success: false,
+          code: evidenceCheck.code,
+          message: evidenceCheck.reason,
+        });
+      }
 
       const reviewCheck = validateIndependentReviewDecision({
         task,

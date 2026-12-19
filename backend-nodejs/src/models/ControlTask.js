@@ -22,6 +22,18 @@ const controlTaskSchema = new mongoose.Schema(
       default: null,
       index: true,
     },
+    projectId: {
+      type: String,
+      trim: true,
+      default: '',
+      index: true,
+    },
+    milestoneId: {
+      type: String,
+      trim: true,
+      default: '',
+      index: true,
+    },
     assignedTo: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
@@ -48,11 +60,56 @@ const controlTaskSchema = new mongoose.Schema(
       trim: true,
       default: '',
     },
+    idempotencyKey: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    correlationId: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    lastTransitionKey: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     traceId: {
       type: String,
       trim: true,
       default: '',
       index: true,
+    },
+    capabilityRef: {
+      actorType: {
+        type: String,
+        enum: ['HUMAN', 'AI_AGENT'],
+        default: 'HUMAN',
+      },
+      agentAccountId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'AiAgentAccount',
+        default: null,
+      },
+      capabilityKey: {
+        type: String,
+        trim: true,
+        default: 'control_centre',
+      },
+    },
+    ownerConfirmedAt: {
+      type: Date,
+      default: null,
+    },
+    reviewerConfirmedAt: {
+      type: Date,
+      default: null,
+    },
+    dependsOnTaskIds: {
+      type: [mongoose.Schema.Types.ObjectId],
+      ref: 'ControlTask',
+      default: [],
     },
     evidenceRef: {
       type: String,
@@ -144,6 +201,10 @@ const controlTaskSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    closedAt: {
+      type: Date,
+      default: null,
+    },
   },
   { timestamps: true }
 );
@@ -151,6 +212,15 @@ const controlTaskSchema = new mongoose.Schema(
 controlTaskSchema.index({ tenant_id: 1, departmentId: 1, status: 1 });
 controlTaskSchema.index({ tenant_id: 1, teamId: 1, status: 1 });
 controlTaskSchema.index({ tenant_id: 1, assignedTo: 1, status: 1 });
+controlTaskSchema.index({ tenant_id: 1, projectId: 1, status: 1 });
+controlTaskSchema.index(
+  { tenant_id: 1, idempotencyKey: 1 },
+  { unique: true, partialFilterExpression: { idempotencyKey: { $gt: '' } } }
+);
+controlTaskSchema.index(
+  { tenant_id: 1, sourceSystem: 1, sourceId: 1 },
+  { unique: true, partialFilterExpression: { sourceId: { $gt: '' } } }
+);
 
 const ControlTask = mongoose.models.ControlTask || mongoose.model('ControlTask', controlTaskSchema);
 
