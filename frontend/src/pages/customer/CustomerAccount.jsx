@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   User, Mail, Shield, ShoppingBag, MapPin, Phone, Building2,
-  Package, Bell, LogOut, Loader2, Truck,
+  Package, Bell, LogOut, Loader2, Truck, MessageSquare,
 } from 'lucide-react';
 import { useAuth } from '@/context/MongoAuthContext';
 import { orderAPI } from '@/services/api/orderAPI';
+import dealerAPI from '@/services/api/dealerAPI';
+import DealerThreadPanel from '@/components/dealer/DealerThreadPanel';
 import Card, { CardContent, CardHeader, CardTitle } from '@/components/common/ui/Card';
 import Badge from '@/components/common/ui/Badge';
 import Button from '@/components/common/ui/Button';
@@ -18,15 +20,19 @@ const CustomerAccount = () => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [stats, setStats] = useState({ total: 0, placed: 0, onWay: 0, delivered: 0, spend: 0 });
+  const [myDealer, setMyDealer] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const res = await orderAPI.getOrders({ page: 1, limit: 100 });
+        const [ordersRes, dealerRes] = await Promise.all([
+          orderAPI.getOrders({ page: 1, limit: 100 }),
+          dealerAPI.getMyDealer().catch(() => null),
+        ]);
         if (cancelled) return;
-        const orders = res.data?.data?.orders || [];
+        const orders = ordersRes.data?.data?.orders || [];
         const byStatus = (s) => orders.filter((o) => String(o.status) === s).length;
         setStats({
           total: orders.length,
@@ -37,6 +43,7 @@ const CustomerAccount = () => {
             .filter((o) => String(o.status) !== 'CANCELLED')
             .reduce((sum, o) => sum + Number(o.totalAmount || 0), 0),
         });
+        setMyDealer(dealerRes?.data?.data?.dealer || null);
       } catch {
         /* stats are best-effort */
       } finally {
@@ -47,6 +54,12 @@ const CustomerAccount = () => {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!loading && myDealer && window.location.hash === '#dealer-chat') {
+      document.getElementById('dealer-chat')?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [loading, myDealer]);
 
   const handleLogout = async () => {
     try {
@@ -103,7 +116,9 @@ const CustomerAccount = () => {
             <div className="flex items-center gap-2 rounded-lg border p-3">
               <Shield className="w-4 h-4 text-primary" />
               <span className="text-muted-foreground">Role:</span>
-              <span className="font-medium capitalize">Customer</span>
+              <span className="font-medium capitalize">
+                {user?.role === 'dealer' ? 'Dealer' : 'Customer'}
+              </span>
             </div>
             <div className="flex items-center gap-2 rounded-lg border p-3">
               <Building2 className="w-4 h-4 text-primary" />
@@ -171,6 +186,33 @@ const CustomerAccount = () => {
           </Button>
         </CardContent>
       </Card>
+
+      {/* Two-way Salesman & Dealer Chat */}
+      {myDealer?._id && (
+        <Card id="dealer-chat">
+          <CardHeader className="flex-row items-center justify-between gap-2 flex-wrap">
+            <div>
+              <CardTitle className="text-lg flex items-center gap-2">
+                <MessageSquare className="h-5 w-5 text-blue-500" />
+                Salesman &amp; Support Chat
+              </CardTitle>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                {myDealer.assignedSalesmanId?.name
+                  ? `Assigned Salesman: ${myDealer.assignedSalesmanId.name}`
+                  : 'Direct thread with your assigned Salesman & Admin team'}
+                {myDealer.tallyShopCode ? ` · Tally Code: ${myDealer.tallyShopCode}` : ''}
+              </p>
+            </div>
+            <Badge variant="info">{myDealer.tier || 'STANDARD'} Dealer</Badge>
+          </CardHeader>
+          <CardContent>
+            <DealerThreadPanel
+              dealerId={myDealer._id}
+              dealerName={myDealer.shopName || myDealer.name}
+            />
+          </CardContent>
+        </Card>
+      )}
 
       {/* Quick actions */}
       <Card>

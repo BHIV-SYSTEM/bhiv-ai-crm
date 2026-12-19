@@ -1,6 +1,7 @@
 import apiClient from './baseAPI';
 
 export const dealerAPI = {
+  getMyDealer: () => apiClient.get('/api/dealers/me'),
   getAll: (params = {}) => apiClient.get('/api/dealers', { params }),
   getConflicts: () => apiClient.get('/api/dealers/conflicts'),
   sync: () => apiClient.post('/api/dealers/sync'),

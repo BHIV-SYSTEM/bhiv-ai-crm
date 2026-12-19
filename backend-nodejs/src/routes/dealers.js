@@ -97,6 +97,40 @@ router.get('/', denyCustomer, async (req, res) => {
 });
 
 /**
+ * GET /api/dealers/me
+ * Fetch the logged-in buyer/dealer user's own unified Dealer profile.
+ */
+router.get('/me', async (req, res) => {
+  try {
+    const tenantId = resolveRequestTenantId(req);
+    const orFilters = [
+      { customerUserId: req.user._id },
+      { 'sourceIds.portalUserId': req.user._id },
+    ];
+    if (req.user.dealerId) {
+      orFilters.push({ _id: req.user.dealerId });
+    }
+    const dealer = await Dealer.findOne({
+      tenant_id: tenantId,
+      isActive: true,
+      $or: orFilters,
+    })
+      .populate('assignedSalesmanId', 'name email checkInRadiusMeters')
+      .lean();
+
+    res.json({
+      success: true,
+      data: { dealer: dealer || null },
+    });
+  } catch (error) {
+    res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
+      success: false,
+      message: error.message || 'Failed to fetch linked dealer profile',
+    });
+  }
+});
+
+/**
  * GET /api/dealers/conflicts
  * List dealers with duplicate candidates, mapping conflicts, or pending mapping approvals.
  */

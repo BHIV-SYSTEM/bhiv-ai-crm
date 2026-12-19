@@ -6,6 +6,7 @@ import DealerConversation from '../models/DealerConversation.js';
 import Order from '../models/Order.js';
 import InventoryLog from '../models/InventoryLog.js';
 import { protect } from '../middleware/auth.js';
+import { denyCustomer } from '../middleware/authorize.js';
 import { validate } from '../middleware/validate.js';
 import {
   HTTP_STATUS,
@@ -13,6 +14,7 @@ import {
   ORDER_ALLOCATION_STATUS,
   ORDER_STATUS,
   USER_ROLES,
+  isBuyerRole,
 } from '../config/constants.js';
 import { resolveRequestTenantId, canAccessTenantDoc } from '../utils/tenantScope.js';
 import {
@@ -31,6 +33,20 @@ import { computeAndSyncDailyReport } from '../services/salesmanReportService.js'
 const router = express.Router({ mergeParams: true });
 router.use(protect);
 
+function canAccessDealerConversation(req, dealer) {
+  if (!canAccessTenantDoc(req, dealer)) return false;
+  if (isBuyerRole(req.user?.role)) {
+    const uid = String(req.user._id);
+    const linkedIds = [
+      dealer.customerUserId && String(dealer.customerUserId),
+      dealer.sourceIds?.portalUserId && String(dealer.sourceIds.portalUserId),
+    ].filter(Boolean);
+    const matchesDealer = req.user.dealerId && String(req.user.dealerId) === String(dealer._id);
+    return matchesDealer || linkedIds.includes(uid);
+  }
+  return true;
+}
+
 /**
  * GET /api/dealers/:dealerId/messages
  * Continuous cross-salesman, cross-visit conversation thread anchored to a Dealer.
@@ -42,7 +58,7 @@ router.get('/:dealerId/messages', async (req, res) => {
     if (!dealer) {
       return res.status(HTTP_STATUS.NOT_FOUND).json({ success: false, message: 'Dealer not found' });
     }
-    if (!canAccessTenantDoc(req, dealer)) {
+    if (!canAccessDealerConversation(req, dealer)) {
       return res.status(HTTP_STATUS.FORBIDDEN).json({ success: false, message: 'Forbidden' });
     }
 
@@ -89,7 +105,7 @@ router.post(
       if (!dealer) {
         return res.status(HTTP_STATUS.NOT_FOUND).json({ success: false, message: 'Dealer not found' });
       }
-      if (!canAccessTenantDoc(req, dealer)) {
+      if (!canAccessDealerConversation(req, dealer)) {
         return res.status(HTTP_STATUS.FORBIDDEN).json({ success: false, message: 'Forbidden' });
       }
 
@@ -139,6 +155,7 @@ router.post(
  */
 router.post(
   '/:dealerId/messages/:msgId/create-order',
+  denyCustomer,
   [body('items').isArray({ min: 1 }).withMessage('At least one product item is required')],
   validate,
   async (req, res) => {

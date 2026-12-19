@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import {
   ShoppingCart, Package, Search, Grid, List, Plus, Minus, Check,
-  Loader2,
+  Loader2, MessageSquare,
 } from 'lucide-react';
 import Button from '../components/common/ui/Button';
 import Card from '../components/common/ui/Card';
@@ -265,8 +265,17 @@ const CustomerDashboard = () => {
               <h1 className="text-3xl font-bold text-white mb-2">Customer Portal</h1>
               <p className="text-white/80">Browse the catalogue, order, track and pay — all in one place</p>
             </div>
-            <button
-              ref={cartButtonRef}
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => navigate('/customer-portal/account#dealer-chat')}
+                className="flex items-center gap-2 bg-white/15 hover:bg-white/25 text-white px-4 py-2.5 rounded-xl border border-white/25 transition-all text-sm font-semibold"
+              >
+                <MessageSquare className="w-4 h-4" />
+                <span>Salesman Chat</span>
+              </button>
+              <button
+                ref={cartButtonRef}
               onClick={() =>
                 document.getElementById('cart-section')?.scrollIntoView({ behavior: 'smooth' })
               }
@@ -287,6 +296,7 @@ const CustomerDashboard = () => {
                 {cartItemCount}
               </span>
             </button>
+            </div>
           </div>
         </div>
       </div>

@@ -18,8 +18,10 @@ import { productAPI } from '@/services/api/productAPI';
 import { orderAPI } from '@/services/api/orderAPI';
 import { useDealerRealtimeRoom, useRealtimeEvent } from '@/services/realtimeClient';
 import { formatINR } from '@/utils/storeTransactionHelper';
+import { useAuth } from '@/context/MongoAuthContext';
 
 export const DealerThreadPanel = ({ dealerId, dealerName = 'Dealer', visitId = '' }) => {
+  const { isCustomer } = useAuth();
   const [messages, setMessages] = useState([]);
   const [loading, setLoading] = useState(false);
   const [draft, setDraft] = useState('');
@@ -163,7 +165,9 @@ export const DealerThreadPanel = ({ dealerId, dealerName = 'Dealer', visitId = '
           <div className="min-w-0">
             <h4 className="text-sm font-semibold truncate">{dealerName} — Continuous Thread</h4>
             <p className="text-[11px] text-muted-foreground truncate">
-              Shared history across all salesmen & visits (real-time)
+              {isCustomer
+                ? 'Real-time conversation with your assigned Salesman & Support Team'
+                : 'Shared history across all salesmen & visits (real-time)'}
             </p>
           </div>
         </div>
@@ -222,7 +226,7 @@ export const DealerThreadPanel = ({ dealerId, dealerName = 'Dealer', visitId = '
                   <span />
                 )}
 
-                {m.messageType !== 'ORDER_CREATED' && !m.linkedOrderId && (
+                {!isCustomer && m.messageType !== 'ORDER_CREATED' && !m.linkedOrderId && (
                   <button
                     type="button"
                     onClick={() => openOrderModal(m)}
@@ -243,7 +247,11 @@ export const DealerThreadPanel = ({ dealerId, dealerName = 'Dealer', visitId = '
           type="text"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          placeholder="Log discussion, commitment, or follow-up note..."
+          placeholder={
+            isCustomer
+              ? 'Message your salesman or share order requirements...'
+              : 'Log discussion, commitment, or follow-up note...'
+          }
           className="flex-1 h-9 px-3 text-xs rounded-xl border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring"
         />
         <button
