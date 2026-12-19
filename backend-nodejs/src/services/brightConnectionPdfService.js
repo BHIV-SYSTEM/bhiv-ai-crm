@@ -1,4 +1,8 @@
-import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
+import '../utils/ensurePolyfills.js';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const pdfjsLib = require('pdfjs-dist/legacy/build/pdf.js');
 
 const BOILERPLATE_PREFIXES = [
   'list of outstanding due',

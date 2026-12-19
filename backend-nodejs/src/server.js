@@ -1,6 +1,20 @@
+import './utils/ensurePolyfills.js';
 import express from 'express';
 import http from 'node:http';
 import cors from 'cors';
+
+// Polyfill ES2024 Promise.withResolvers for Node 18/20 production runtimes
+if (typeof Promise.withResolvers !== 'function') {
+  Promise.withResolvers = function withResolversPolyfill() {
+    let resolve;
+    let reject;
+    const promise = new Promise((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  };
+}
 import helmet from 'helmet';
 import morgan from 'morgan';
 import rateLimit from 'express-rate-limit';

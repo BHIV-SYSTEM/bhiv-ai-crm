@@ -33,7 +33,7 @@
     "morgan": "^1.10.0",
     "multer": "^2.4.0",
     "nodemailer": "^9.0.3",
-    "pdfjs-dist": "^6.5.438",
+    "pdfjs-dist": "3.11.174",
     "resend": "^6.24.0",
     "sharp": "^0.35.5",
     "socket.io": "^4.8.4",
