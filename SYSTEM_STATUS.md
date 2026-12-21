@@ -281,7 +281,7 @@ Edit `backend-nodejs/.env`:
 
 ```env
 SMTP_USER=your-email@gmail.com
-SMTP_PASSWORD=your-gmail-app-password
+SMTP_PASSWORD=your_smtp_app_password_here
 ```
 
 For Gmail App Password: https://myaccount.google.com/apppasswords

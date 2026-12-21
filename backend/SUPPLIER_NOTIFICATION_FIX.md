@@ -135,7 +135,7 @@ Your Company Name
 1. **Create/update .env file** with:
 ```bash
 EMAIL_USER=your-email@gmail.com
-EMAIL_PASSWORD=your-app-password
+EMAIL_PASSWORD=your_email_app_password_here
 COMPANY_NAME=Your Company Name
 COMPANY_EMAIL=procurement@yourcompany.com
 COMPANY_PHONE=+1-555-0123

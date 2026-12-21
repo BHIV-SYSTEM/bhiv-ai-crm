@@ -3,8 +3,13 @@ services:
     image: bhiv/crm-backend:IMG_TAG
     container_name: crm_backend
     restart: unless-stopped
+    # Bind production services to loopback behind the TLS reverse proxy
     ports:
-      - "8014:8000"
+      - "127.0.0.1:8014:8000"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     env_file:
       - .env
     environment:
@@ -25,7 +30,9 @@ services:
     container_name: crm_frontend
     restart: unless-stopped
     ports:
-      - "5177:80"
+      - "127.0.0.1:5177:80"
+    security_opt:
+      - no-new-privileges:true
     networks:
       - crm_network
     depends_on:

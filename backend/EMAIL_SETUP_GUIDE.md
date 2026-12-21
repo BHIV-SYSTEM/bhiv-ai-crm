@@ -14,7 +14,7 @@ Add these settings to your `.env` file:
 ```bash
 # Email Configuration
 EMAIL_USER=your-email@gmail.com
-EMAIL_PASSWORD=your-app-password
+EMAIL_PASSWORD=your_email_app_password_here
 SMTP_SERVER=smtp.gmail.com
 SMTP_PORT=587
 

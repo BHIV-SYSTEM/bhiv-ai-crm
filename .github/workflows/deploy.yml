@@ -5,10 +5,83 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
+  security_and_test_gates:
+    name: Backend, Frontend & Security Gates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Secret & tracked-env hygiene check
+        run: |
+          if git ls-files | grep -E '(^|/)\.env(\.[^e]|$)|^frontend/env$' | grep -vE '\.env\.example$'; then
+            echo "ERROR: Tracked non-example environment file detected!"
+            exit 1
+          fi
+          node -e "
+            const fs = require('fs');
+            const { execSync } = require('child_process');
+            const pat = /mongodb(?:\+srv)?:\/\/(?!<)[^\/\s:@]+:(?!<)[^@\s]+@/i;
+            for (const f of execSync('git ls-files', { encoding: 'utf8' }).trim().split('\n')) {
+              if (!f || !fs.existsSync(f) || fs.statSync(f).isDirectory()) continue;
+              const txt = fs.readFileSync(f, 'utf8');
+              if (pat.test(txt)) { console.error('Hardcoded Mongo URI with credentials in', f); process.exit(1); }
+            }
+          "
+
+      - name: Install backend dependencies & run security/isolation tests
+        working-directory: backend-nodejs
+        env:
+          NODE_ENV: test
+          JWT_SECRET: ci-ephemeral-test-secret-key-not-for-prod
+        run: |
+          npm ci
+          node --test \
+            test/phase1Security.test.js \
+            test/phase5SecurityVerification.test.js \
+            test/tenantIsolation.test.js \
+            test/fieldAgentLifecycle.test.js \
+            test/fieldAgentReviewerAuth.test.js \
+            test/fieldAgentTaskService.test.js \
+            test/fieldAgentUploadRoute.test.js \
+            test/persistentFieldAgentTaskService.test.js \
+            test/proofStorageService.test.js \
+            test/arthaEventPublisher.test.js \
+            test/clientCustomizations.test.js \
+            test/financialBridge.test.js \
+            test/salesmanWorkflow.test.js \
+            test/testBucketIntegration.test.js \
+            test/testPhase2LifecycleHardening.test.js \
+            test/testProvenanceLocal.test.js \
+            test/testSetuInfrastructure.test.js
+
+      - name: Backend dependency security audit
+        working-directory: backend-nodejs
+        run: npm audit --omit=dev --audit-level=critical
+
+      - name: Install frontend dependencies, lint & build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Frontend dependency security audit
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=critical
+
   validate:
     name: Validate production deployment
     runs-on: ubuntu-latest
+    needs: security_and_test_gates
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -20,18 +93,16 @@ jobs:
         run: |
           sed "s|IMG_TAG|$short_sha|g" docker-compose.production.template.yml > docker-compose.production.yml
 
-      - name: Create stub .env for compose validation
-        run: |
-          # Create a dummy .env file so the Compose schema parser succeeds
-          touch .env
+      - name: Create ephemeral dummy .env for compose schema validation
+        run: touch .env
 
       - name: Validate Docker Compose files
         env:
-          MONGODB_URL: ${{ secrets.MONGODB_URI }}
+          MONGODB_URL: mongodb://placeholder-validation-only:27017/validate
         run: |
-          docker compose -f docker-compose.production.yml config
+          docker compose -f docker-compose.production.yml config > /dev/null
 
-      - name: Upload deployment artifacts
+      - name: Upload deployment template artifact (no secrets)
         uses: actions/upload-artifact@v4
         with:
           name: deployment-artifacts
@@ -41,7 +112,7 @@ jobs:
   build:
     name: Build production images
     runs-on: ubuntu-latest
-    needs: validate
+    needs: [security_and_test_gates, validate]
     outputs:
       sha_short: ${{ steps.vars.outputs.sha_short }}
     steps:
@@ -68,142 +139,142 @@ jobs:
             --tag bhiv/crm-backend:latest \
             -f backend-nodejs/Dockerfile backend-nodejs
 
-      - name: Build and push frontend image
+      - name: Build and push frontend image (public VITE_* config only)
         run: |
-          # Write frontend env secrets for the Vite build
-          cat <<'EOF' > frontend/.env.production
-          ${{ secrets.FRONTEND_ENV_FILE }}
-          EOF
-          
-          # Build frontend image, letting Vite read .env.production
+          umask 077
+          printf '%s\n' "${{ secrets.FRONTEND_ENV_FILE }}" > frontend/.env.production
+          if grep -qE 'JWT_SECRET|MONGODB_URL|SMTP_PASSWORD|ARTHA_JWT_SECRET|SETU_HMAC_SECRET' frontend/.env.production; then
+            echo "ERROR: Private backend secret found in FRONTEND_ENV_FILE!"
+            rm -f frontend/.env.production
+            exit 1
+          fi
+
           docker buildx build --push \
             --tag bhiv/crm-frontend:${{ steps.vars.outputs.sha_short }} \
             --tag bhiv/crm-frontend:latest \
             -f frontend/Dockerfile frontend
+          rm -f frontend/.env.production
 
   deploy:
-    name: Deploy to remote production VM via SSH
+    name: Deploy to remote production VM via restricted SSH key
     needs: build
     runs-on: ubuntu-latest
+    environment: production
     steps:
       - name: Download deployment artifacts
         uses: actions/download-artifact@v4
         with:
           name: deployment-artifacts
 
-      - name: Create .env file from secrets
+      - name: Configure restricted SSH key and pinned host key
         run: |
-          # Write all custom application configs, excluding the dynamic database URI for VM security isolation
-          cat <<'EOF' > .env
-          ${{ secrets.CRM_ENV_FILE }}
-          EOF
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.VM_SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
+          printf '%s\n' "${{ secrets.VM_SSH_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          chmod 700 ~/.ssh
+          chmod 600 ~/.ssh/deploy_key ~/.ssh/known_hosts
 
-      - name: Tar deployment files
+      - name: Create restricted .env and deployment tarball
         run: |
+          umask 077
+          printf '%s\n' "${{ secrets.CRM_ENV_FILE }}" > .env
+          chmod 600 .env
           tar -czf deployment.tar.gz docker-compose.production.template.yml .env
-
-      - name: Install sshpass
-        run: |
-          sudo apt-get update && sudo apt-get install -y sshpass
+          rm -f .env
 
       - name: Create SETU_CRM directory on VM
         run: |
-          sshpass -p "${{ secrets.VM_PASSWORD }}" ssh -p ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=no ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }} "mkdir -p ~/SETU_CRM"
+          ssh -i ~/.ssh/deploy_key -p "${{ secrets.VM_PORT }}" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile=~/.ssh/known_hosts \
+            -o IdentitiesOnly=yes \
+            "${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }}" \
+            "mkdir -p ~/SETU_CRM"
 
       - name: Copy deployment tarball to VM
         run: |
-          sshpass -p "${{ secrets.VM_PASSWORD }}" scp -P ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=no deployment.tar.gz ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }}:~/SETU_CRM/deployment.tar.gz
+          scp -i ~/.ssh/deploy_key -P "${{ secrets.VM_PORT }}" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile=~/.ssh/known_hosts \
+            -o IdentitiesOnly=yes \
+            deployment.tar.gz "${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }}:~/SETU_CRM/deployment.tar.gz"
+          rm -f deployment.tar.gz
 
       - name: Deploy production stack on VM
+        env:
+          DOCKER_USERNAME_VAL: ${{ secrets.DOCKER_USERNAME }}
+          DOCKER_PASSWORD_VAL: ${{ secrets.DOCKER_PASSWORD }}
+          MONGODB_URL_VAL: ${{ secrets.MONGODB_URI }}
         run: |
-          sshpass -p "${{ secrets.VM_PASSWORD }}" ssh -p ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=no ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }} "bash -s" << 'EOF'
+          ssh -i ~/.ssh/deploy_key -p "${{ secrets.VM_PORT }}" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile=~/.ssh/known_hosts \
+            -o IdentitiesOnly=yes \
+            "${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }}" \
+            "DOCKER_USERNAME_VAL=$(printf '%q' "$DOCKER_USERNAME_VAL") DOCKER_PASSWORD_VAL=$(printf '%q' "$DOCKER_PASSWORD_VAL") MONGODB_URL=$(printf '%q' "$MONGODB_URL_VAL") IMG_TAG_VAL='${{ needs.build.outputs.sha_short }}' bash -s" << 'EOF'
             set -euo pipefail
             cd ~/SETU_CRM
-            
-            # Clean directory first, keeping docs folder (Release History) and the tarball we just copied
+
             find . -mindepth 1 ! -name docs ! -path './docs/*' ! -name deployment.tar.gz -exec rm -rf {} +
-            
-            # Extract deployment archive and clean up tarball
             tar -xzf deployment.tar.gz
             rm -f deployment.tar.gz
-            
-            # Confirm Docker availability
-            docker version
-            docker compose version
-            
-            # Log in to Docker Hub on the VM to authenticate for private pulls
-            echo "${{ secrets.DOCKER_PASSWORD }}" | docker login -u "${{ secrets.DOCKER_USERNAME }}" --password-stdin
-            
-            # Restore persistent Release History
+            chmod 600 .env
+
+            printf '%s' "$DOCKER_PASSWORD_VAL" | docker login -u "$DOCKER_USERNAME_VAL" --password-stdin
+            unset DOCKER_PASSWORD_VAL
+
             mkdir -p docs
             if [ -f /var/tmp/SETU_CRM/RELEASE_HISTORY.md ]; then
               cp /var/tmp/SETU_CRM/RELEASE_HISTORY.md docs/RELEASE_HISTORY.md
             fi
-            
-            # Generate target compose file from template by substituting the image tag
-            sed "s|IMG_TAG|${{ needs.build.outputs.sha_short }}|g" docker-compose.production.template.yml > docker-compose.production.yml
-            
-            # Dynamic secure inject: MongoDB Atlas URL is exported to shell only, never written to VM files
-            export MONGODB_URL='${{ secrets.MONGODB_URI }}'
 
-            # Validate compose configuration
-            docker compose -f docker-compose.production.yml config
-            
-            # Pull production images
+            sed "s|IMG_TAG|${IMG_TAG_VAL}|g" docker-compose.production.template.yml > docker-compose.production.yml
+
+            docker compose -f docker-compose.production.yml config > /dev/null
             docker compose -f docker-compose.production.yml pull
-            
-            # Log out from Docker Hub to secure credentials on the VM
             docker logout
 
-            # Up the services
             docker compose -f docker-compose.production.yml up -d --remove-orphans
-            
-            # Verify deployment status and run health checks
-            docker compose -f docker-compose.production.yml ps
-            
+
             echo "Waiting for services to be healthy..."
             for i in {1..12}; do
-              if docker compose -f docker-compose.production.yml ps --filter "status=running" --filter "health=unhealthy" -q >/dev/null 2>&1; then
-                UNHEALTHY_COUNT=$(docker compose -f docker-compose.production.yml ps --filter "status=running" --filter "health=unhealthy" -q | wc -l)
-                STARTING_COUNT=$(docker compose -f docker-compose.production.yml ps --filter "status=running" --filter "health=starting" -q | wc -l)
-              else
-                UNHEALTHY_COUNT=0
-                STARTING_COUNT=0
-              fi
-              
+              UNHEALTHY_COUNT=$(docker compose -f docker-compose.production.yml ps --filter "status=running" --filter "health=unhealthy" -q | wc -l)
+              STARTING_COUNT=$(docker compose -f docker-compose.production.yml ps --filter "status=running" --filter "health=starting" -q | wc -l)
+
               API_HEALTH=0
-              curl -sf http://localhost:8014/health > /dev/null && API_HEALTH=1
-              
+              curl -sf http://127.0.0.1:8014/health > /dev/null && API_HEALTH=1
+
               FRONTEND_HEALTH=0
-              curl -sf http://localhost:5177 > /dev/null && FRONTEND_HEALTH=1
-              
+              curl -sf http://127.0.0.1:5177 > /dev/null && FRONTEND_HEALTH=1
+
               if [ "$UNHEALTHY_COUNT" -eq 0 ] && [ "$STARTING_COUNT" -eq 0 ] && [ "$API_HEALTH" -eq 1 ] && [ "$FRONTEND_HEALTH" -eq 1 ]; then
                 echo "All containers, API health, and frontend endpoints are healthy!"
                 break
               fi
-              
+
               if [ "$i" -eq 12 ]; then
                 echo "Health check failed!"
                 docker compose -f docker-compose.production.yml ps
-                docker compose -f docker-compose.production.yml logs --tail=50
                 exit 1
               fi
-              
-              echo "Status: $STARTING_COUNT starting, $UNHEALTHY_COUNT unhealthy, api_health=$API_HEALTH, frontend=$FRONTEND_HEALTH. Retrying in 10s..."
+
               sleep 10
             done
-            
-            # Prune old images while preserving recently built ones (last 7 days / 168 hours) to speed up rollbacks
+
             docker image prune -af --filter "until=168h"
           EOF
 
       - name: Update Release Documentation on Success
         if: success()
         run: |
-          sshpass -p "${{ secrets.VM_PASSWORD }}" ssh -p ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=no ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }} "bash -s" << 'EOF'
+          ssh -i ~/.ssh/deploy_key -p "${{ secrets.VM_PORT }}" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile=~/.ssh/known_hosts \
+            -o IdentitiesOnly=yes \
+            "${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }}" "bash -s" << 'EOF'
             set -euo pipefail
             cd ~/SETU_CRM
-            # Initialize release history file if it does not exist
             if [ ! -f docs/RELEASE_HISTORY.md ]; then
               mkdir -p docs
               echo "# Release History and Deployment Registry" > docs/RELEASE_HISTORY.md
@@ -211,15 +282,17 @@ jobs:
               echo "| Timestamp | Image Tag (Git SHA) | Status | Description |" >> docs/RELEASE_HISTORY.md
               echo "|---|---|---|---|" >> docs/RELEASE_HISTORY.md
             fi
-            
-            # Log success
             echo "| $(date -u +'%Y-%m-%d %H:%M:%S UTC') | ${{ needs.build.outputs.sha_short }} | SUCCESS | Stable deployment |" >> docs/RELEASE_HISTORY.md
           EOF
 
       - name: Save persistent Release History
         if: always()
         run: |
-          sshpass -p "${{ secrets.VM_PASSWORD }}" ssh -p ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=no ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }} "bash -s" << 'EOF'
+          ssh -i ~/.ssh/deploy_key -p "${{ secrets.VM_PORT }}" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile=~/.ssh/known_hosts \
+            -o IdentitiesOnly=yes \
+            "${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }}" "bash -s" << 'EOF'
             set -euo pipefail
             cd ~/SETU_CRM
             if [ -f docs/RELEASE_HISTORY.md ]; then
@@ -233,18 +306,32 @@ jobs:
     needs: [build, deploy]
     if: always() && needs.deploy.result == 'failure'
     runs-on: ubuntu-latest
+    environment: production
     steps:
-      - name: Install sshpass
+      - name: Configure restricted SSH key and pinned host key
         run: |
-          sudo apt-get update && sudo apt-get install -y sshpass
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.VM_SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
+          printf '%s\n' "${{ secrets.VM_SSH_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          chmod 700 ~/.ssh
+          chmod 600 ~/.ssh/deploy_key ~/.ssh/known_hosts
 
       - name: Automatic Rollback on Failure
+        env:
+          DOCKER_USERNAME_VAL: ${{ secrets.DOCKER_USERNAME }}
+          DOCKER_PASSWORD_VAL: ${{ secrets.DOCKER_PASSWORD }}
+          MONGODB_URL_VAL: ${{ secrets.MONGODB_URI }}
         run: |
-          sshpass -p "${{ secrets.VM_PASSWORD }}" ssh -p ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=no ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }} "bash -s" << 'EOF'
+          ssh -i ~/.ssh/deploy_key -p "${{ secrets.VM_PORT }}" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile=~/.ssh/known_hosts \
+            -o IdentitiesOnly=yes \
+            "${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }}" \
+            "DOCKER_USERNAME_VAL=$(printf '%q' "$DOCKER_USERNAME_VAL") DOCKER_PASSWORD_VAL=$(printf '%q' "$DOCKER_PASSWORD_VAL") MONGODB_URL=$(printf '%q' "$MONGODB_URL_VAL") FAILED_TAG='${{ needs.build.outputs.sha_short }}' bash -s" << 'EOF'
             set -euo pipefail
             cd ~/SETU_CRM
-            
-            # Robust parsing of Release History to extract the last healthy 7-character Git SHA
+
             if [ -f docs/RELEASE_HISTORY.md ] && grep -qE "SUCCESS|ROLLBACK_SUCCESS" docs/RELEASE_HISTORY.md; then
               LAST_HEALTHY_TAG=$(grep -E "SUCCESS|ROLLBACK_SUCCESS" docs/RELEASE_HISTORY.md | tail -n 1 | awk -F '|' '{
                 for(i=1; i<=NF; i++) {
@@ -255,74 +342,40 @@ jobs:
                   }
                 }
               }')
-              
+
               if [ -z "$LAST_HEALTHY_TAG" ]; then
-                echo "⚠️ No last healthy tag extracted from Release History. Cannot perform automatic rollback."
+                echo "No last healthy tag extracted from Release History."
                 exit 1
               fi
-              
-              echo "🚨 Deployment failed! Rolling back to last healthy tag: $LAST_HEALTHY_TAG"
-              
-              # Re-generate active compose file from template
+
               sed "s|IMG_TAG|$LAST_HEALTHY_TAG|g" docker-compose.production.template.yml > docker-compose.production.yml
-              
-              # Log in to Docker Hub on the VM to authenticate for rollback pulls
-              echo "${{ secrets.DOCKER_PASSWORD }}" | docker login -u "${{ secrets.DOCKER_USERNAME }}" --password-stdin
-              
-              # Pull last healthy images
+              printf '%s' "$DOCKER_PASSWORD_VAL" | docker login -u "$DOCKER_USERNAME_VAL" --password-stdin
+              unset DOCKER_PASSWORD_VAL
               docker compose -f docker-compose.production.yml pull
-              
-              # Log out from Docker Hub
               docker logout
-              
-              # Dynamic injection of MONGODB_URL
-              export MONGODB_URL='${{ secrets.MONGODB_URI }}'
-              
-              # Up rollback containers
               docker compose -f docker-compose.production.yml up -d --remove-orphans
-              
-              # Health check validation
-              echo "Waiting for rollback services to be healthy..."
+
               for i in {1..12}; do
-                if docker compose -f docker-compose.production.yml ps --filter "status=running" --filter "health=unhealthy" -q >/dev/null 2>&1; then
-                  UNHEALTHY_COUNT=$(docker compose -f docker-compose.production.yml ps --filter "status=running" --filter "health=unhealthy" -q | wc -l)
-                  STARTING_COUNT=$(docker compose -f docker-compose.production.yml ps --filter "status=running" --filter "health=starting" -q | wc -l)
-                else
-                  UNHEALTHY_COUNT=0
-                  STARTING_COUNT=0
-                fi
-                
+                UNHEALTHY_COUNT=$(docker compose -f docker-compose.production.yml ps --filter "status=running" --filter "health=unhealthy" -q | wc -l)
+                STARTING_COUNT=$(docker compose -f docker-compose.production.yml ps --filter "status=running" --filter "health=starting" -q | wc -l)
                 API_HEALTH=0
-                curl -sf http://localhost:8014/health > /dev/null && API_HEALTH=1
-                
+                curl -sf http://127.0.0.1:8014/health > /dev/null && API_HEALTH=1
                 FRONTEND_HEALTH=0
-                curl -sf http://localhost:5177 > /dev/null && FRONTEND_HEALTH=1
-                
+                curl -sf http://127.0.0.1:5177 > /dev/null && FRONTEND_HEALTH=1
+
                 if [ "$UNHEALTHY_COUNT" -eq 0 ] && [ "$STARTING_COUNT" -eq 0 ] && [ "$API_HEALTH" -eq 1 ] && [ "$FRONTEND_HEALTH" -eq 1 ]; then
-                  echo "Rollback deployment is healthy!"
-                  echo "| $(date -u +'%Y-%m-%d %H:%M:%S UTC') | $LAST_HEALTHY_TAG | ROLLBACK_SUCCESS | Rollback from failed ${{ needs.build.outputs.sha_short }} is healthy |" >> docs/RELEASE_HISTORY.md
+                  echo "| $(date -u +'%Y-%m-%d %H:%M:%S UTC') | $LAST_HEALTHY_TAG | ROLLBACK_SUCCESS | Rollback from failed ${FAILED_TAG} is healthy |" >> docs/RELEASE_HISTORY.md
                   exit 0
                 fi
-                
+
                 if [ "$i" -eq 12 ]; then
-                  echo "Rollback health check failed!"
-                  echo "| $(date -u +'%Y-%m-%d %H:%M:%S UTC') | $LAST_HEALTHY_TAG | ROLLBACK_FAILED | Rollback from failed ${{ needs.build.outputs.sha_short }} failed health check |" >> docs/RELEASE_HISTORY.md
+                  echo "| $(date -u +'%Y-%m-%d %H:%M:%S UTC') | $LAST_HEALTHY_TAG | ROLLBACK_FAILED | Rollback from failed ${FAILED_TAG} failed health check |" >> docs/RELEASE_HISTORY.md
                   exit 1
                 fi
-                
-                echo "Status: $STARTING_COUNT starting, $UNHEALTHY_COUNT unhealthy, api_health=$API_HEALTH, frontend=$FRONTEND_HEALTH. Retrying in 10s..."
                 sleep 10
               done
             else
-              echo "⚠️ No last healthy tag found in Release History. Cannot perform automatic rollback."
-              if [ ! -f docs/RELEASE_HISTORY.md ]; then
-                mkdir -p docs
-                echo "# Release History and Deployment Registry" > docs/RELEASE_HISTORY.md
-                echo "" >> docs/RELEASE_HISTORY.md
-                echo "| Timestamp | Image Tag (Git SHA) | Status | Description |" >> docs/RELEASE_HISTORY.md
-                echo "|---|---|---|---|" >> docs/RELEASE_HISTORY.md
-              fi
-              echo "| $(date -u +'%Y-%m-%d %H:%M:%S UTC') | ${{ needs.build.outputs.sha_short }} | FAILED | Deployment failed and no rollback tag was available |" >> docs/RELEASE_HISTORY.md
+              echo "No last healthy tag found in Release History."
               exit 1
             fi
           EOF
@@ -330,7 +383,11 @@ jobs:
       - name: Save persistent Release History
         if: always()
         run: |
-          sshpass -p "${{ secrets.VM_PASSWORD }}" ssh -p ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=no ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }} "bash -s" << 'EOF'
+          ssh -i ~/.ssh/deploy_key -p "${{ secrets.VM_PORT }}" \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile=~/.ssh/known_hosts \
+            -o IdentitiesOnly=yes \
+            "${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }}" "bash -s" << 'EOF'
             set -euo pipefail
             cd ~/SETU_CRM
             if [ -f docs/RELEASE_HISTORY.md ]; then

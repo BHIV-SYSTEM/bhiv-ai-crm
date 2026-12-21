@@ -20,8 +20,12 @@ RUN apk add --no-cache curl libc6-compat
 
 WORKDIR /app
 
-# Copy dependencies and application code from builder stage
-COPY --from=builder /app /app
+# Copy dependencies and application code from builder stage with non-root ownership
+COPY --from=builder --chown=node:node /app /app
+
+RUN mkdir -p /app/logs /app/private-storage && chown -R node:node /app/logs /app/private-storage
+
+USER node
 
 # Expose the API server port
 EXPOSE 8000

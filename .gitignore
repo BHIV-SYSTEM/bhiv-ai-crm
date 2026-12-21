@@ -53,12 +53,16 @@ dist/
 dist-ssr/
 *.local
 
-# Environment variables
+# Environment variables (never commit real env files; keep *.env.example templates only)
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
+!.env.example
+!**/.env.example
+frontend/env
+*.pem
+*.key
+*.p12
+backend-nodejs/private-storage/
 
 # Static files
 static/images/temp/

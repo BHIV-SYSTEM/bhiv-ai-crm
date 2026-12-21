@@ -30,7 +30,7 @@ def test_supplier_notification():
             print()
             print("🔧 To send real emails, add to .env file:")
             print("EMAIL_USER=your-email@gmail.com")
-            print("EMAIL_PASSWORD=your-app-password")
+            print("EMAIL_PASSWORD=your_email_app_password_here")
             print("COMPANY_NAME=Your Company Name")
             print("COMPANY_EMAIL=procurement@yourcompany.com")
         
