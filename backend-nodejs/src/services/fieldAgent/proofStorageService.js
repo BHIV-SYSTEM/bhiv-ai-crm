@@ -121,7 +121,7 @@ async function identifyImage(buffer) {
   return image;
 }
 
-export async function storeProofImage(buffer) {
+export async function storeProofImage(buffer, { tenantId = null, uploadedBy = null } = {}) {
   const image = await identifyImage(buffer);
   const proofReferenceId = crypto.randomUUID();
   const fileReference = `proof:${proofReferenceId}`;
@@ -133,6 +133,8 @@ export async function storeProofImage(buffer) {
   if (mongoose.connection.readyState === 1) {
     await FieldAgentProofFile.create({
       fileReference,
+      tenantId: tenantId || null,
+      uploadedBy: uploadedBy || null,
       mimeType: image.mimeType,
       sizeBytes: buffer.length,
       sha256,
@@ -199,7 +201,7 @@ export async function deleteProofImage(fileReference) {
   return deleted;
 }
 
-export async function getProofImage(fileReference) {
+export async function getProofImage(fileReference, { tenantId = null, allowCrossTenant = false } = {}) {
   if (
     typeof fileReference !== 'string' ||
     !/^proof:[0-9a-f-]{36}$/i.test(fileReference)
@@ -210,11 +212,16 @@ export async function getProofImage(fileReference) {
   // Prefer MongoDB when connected so proof images work identically across local & deployed servers
   if (mongoose.connection.readyState === 1) {
     const doc = await FieldAgentProofFile.findOne({ fileReference }).lean();
-    if (doc?.data) {
-      const buffer = Buffer.isBuffer(doc.data)
-        ? doc.data
-        : Buffer.from(doc.data.buffer || doc.data);
-      return { buffer, mimeType: doc.mimeType || 'image/jpeg' };
+    if (doc) {
+      if (!allowCrossTenant && tenantId && doc.tenantId && doc.tenantId !== tenantId) {
+        throw storageError('Forbidden: proof image belongs to another company.', 403);
+      }
+      if (doc.data) {
+        const buffer = Buffer.isBuffer(doc.data)
+          ? doc.data
+          : Buffer.from(doc.data.buffer || doc.data);
+        return { buffer, mimeType: doc.mimeType || 'image/jpeg', tenantId: doc.tenantId || null };
+      }
     }
   }
 

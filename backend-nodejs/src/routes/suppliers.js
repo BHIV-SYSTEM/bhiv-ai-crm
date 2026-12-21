@@ -222,9 +222,9 @@ router.put('/:id', async (req, res) => {
       });
     }
 
-    // Update supplier
-    const updatedSupplier = await Supplier.findByIdAndUpdate(
-      id,
+    // Update supplier (scoped by tenant)
+    const updatedSupplier = await Supplier.findOneAndUpdate(
+      { _id: id, tenant_id: supplier.tenant_id },
       {
         name,
         email: email || '',
@@ -311,8 +311,8 @@ router.delete('/:id', async (req, res) => {
       });
     }
 
-    // Delete the supplier
-    await Supplier.findByIdAndDelete(id);
+    // Delete the supplier (scoped by tenant)
+    await Supplier.findOneAndDelete({ _id: id, tenant_id: supplier.tenant_id });
 
     res.json({
       success: true,

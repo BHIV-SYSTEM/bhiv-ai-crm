@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Order from '../models/Order.js';
 import Product from '../models/Product.js';
 
@@ -16,6 +17,7 @@ const clampLimit = (value, fallback = 20) => {
 export const createMongoSetuRepository = (context = {}) => ({
   async inventory({ query, sku, lowStockOnly, limit }) {
     const filter = { isActive: true };
+    if (context.tenant_id) filter.tenant_id = context.tenant_id;
     if (sku) filter.sku = String(sku).trim().toUpperCase();
     if (lowStockOnly) {
       filter.$expr = { $lt: ['$stockQuantity', '$minThreshold'] };
@@ -43,17 +45,29 @@ export const createMongoSetuRepository = (context = {}) => ({
   },
 
   async operationsSummary() {
+    const tenantScope = context.tenant_id ? { tenant_id: context.tenant_id } : {};
     const lowStockFilter = {
+      ...tenantScope,
       isActive: true,
       $expr: { $lt: ['$stockQuantity', '$minThreshold'] },
     };
+    const orderMatch = {
+      ...tenantScope,
+      ...(context.account_id ? { customerId: context.account_id } : {}),
+    };
+    const aggMatch = {
+      ...tenantScope,
+      ...(context.account_id && mongoose.isValidObjectId(context.account_id)
+        ? { customerId: new mongoose.Types.ObjectId(context.account_id) }
+        : {}),
+    };
     const [activeProducts, lowStockProducts, totalOrders, orderStatuses] =
       await Promise.all([
-        Product.countDocuments({ isActive: true }),
+        Product.countDocuments({ ...tenantScope, isActive: true }),
         Product.countDocuments(lowStockFilter),
-        Order.countDocuments(context.account_id ? { customerId: context.account_id } : {}),
+        Order.countDocuments(orderMatch),
         Order.aggregate([
-          ...(context.account_id ? [{ $match: { customerId: new mongoose.Types.ObjectId(context.account_id) } }] : []),
+          ...(Object.keys(aggMatch).length ? [{ $match: aggMatch }] : []),
           { $group: { _id: '$status', count: { $sum: 1 } } },
           { $sort: { _id: 1 } },
         ]),
@@ -71,6 +85,9 @@ export const createMongoSetuRepository = (context = {}) => ({
 
   async order(orderNumber) {
     const filter = { orderNumber: String(orderNumber).trim() };
+    if (context.tenant_id) {
+      filter.tenant_id = context.tenant_id;
+    }
     if (context.account_id) {
       filter.customerId = context.account_id;
     }
@@ -113,7 +130,10 @@ export const executeMitraProduct = async (
   requireEnvelope(envelope);
 
   // Extract account/store context scoping
-  const context = { account_id: envelope.context?.account_id || envelope.tenant_id };
+  const context = {
+    account_id: envelope.context?.account_id || undefined,
+    tenant_id: envelope.tenant_id || envelope.context?.tenant_id || undefined,
+  };
   const repository = repositoryFactory(context);
 
   const payload = envelope.payload;

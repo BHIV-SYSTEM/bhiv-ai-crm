@@ -9,16 +9,18 @@ const LEGACY_LEDGER_KEY = 'bright_connection_active_receivables';
 
 export function isLegacyDefaultTenant(tenantId) {
   return (
-    !tenantId ||
     tenantId === DEFAULT_TENANT_ID ||
-    tenantId === 'tenant_bright_connection' ||
-    tenantId === 'platform_superadmin'
+    tenantId === 'tenant_bright_connection'
   );
 }
 
 export function getLedgerKeyForTenant(tenantId) {
-  if (isLegacyDefaultTenant(tenantId)) return LEGACY_LEDGER_KEY;
-  return `receivables_${String(tenantId).trim()}`;
+  if (!tenantId || typeof tenantId !== 'string' || !tenantId.trim()) {
+    throw new Error('A valid tenantId is required to resolve receivables ledger key');
+  }
+  const clean = tenantId.trim();
+  if (isLegacyDefaultTenant(clean)) return LEGACY_LEDGER_KEY;
+  return `receivables_${clean}`;
 }
 
 const __filename = fileURLToPath(import.meta.url);
@@ -78,16 +80,20 @@ export function resolveLocalityCoords(customerName, idx) {
 }
 
 export async function loadActiveReceivablesLedger(tenantId = null, { allowEmptyForNewTenant = false } = {}) {
-  const key = getLedgerKeyForTenant(tenantId);
+  if (!tenantId || typeof tenantId !== 'string' || !tenantId.trim()) {
+    throw new Error('A valid tenantId is required to load receivables ledger.');
+  }
+  const cleanTenant = tenantId.trim();
+  const key = getLedgerKeyForTenant(cleanTenant);
 
   if (mongoose.connection.readyState === 1) {
-    const doc = await BrightConnectionLedger.findOne({ key }).lean();
+    const doc = await BrightConnectionLedger.findOne({ key, tenant_id: cleanTenant }).lean();
     if (doc && Array.isArray(doc.customers) && doc.customers.length > 0) {
       return doc;
     }
   }
 
-  if (isLegacyDefaultTenant(tenantId)) {
+  if (isLegacyDefaultTenant(cleanTenant)) {
     for (const candidate of [BUNDLED_RECEIVABLES_JSON, REPO_RECEIVABLES_JSON]) {
       try {
         const raw = JSON.parse(await fs.readFile(candidate, 'utf8'));
@@ -95,7 +101,7 @@ export async function loadActiveReceivablesLedger(tenantId = null, { allowEmptyF
           if (mongoose.connection.readyState === 1) {
             await BrightConnectionLedger.findOneAndUpdate(
               { key },
-              { $set: { ...raw, key, tenant_id: tenantId || DEFAULT_TENANT_ID } },
+              { $set: { ...raw, key, tenant_id: cleanTenant } },
               { upsert: true, new: true }
             ).catch(() => {});
           }
@@ -110,7 +116,7 @@ export async function loadActiveReceivablesLedger(tenantId = null, { allowEmptyF
   if (allowEmptyForNewTenant) {
     return {
       report_id: null,
-      tenant_id: tenantId || DEFAULT_TENANT_ID,
+      tenant_id: cleanTenant,
       metadata: {},
       total_customers: 0,
       total_amount: 0,
@@ -122,12 +128,15 @@ export async function loadActiveReceivablesLedger(tenantId = null, { allowEmptyF
 }
 
 export async function saveActiveReceivablesLedger(canonical, tenantId = null) {
-  const key = getLedgerKeyForTenant(tenantId);
-  const resolvedTenant = tenantId || canonical.tenant_id || DEFAULT_TENANT_ID;
+  if (!tenantId || typeof tenantId !== 'string' || !tenantId.trim()) {
+    throw new Error('A valid tenantId is required to save receivables ledger.');
+  }
+  const cleanTenant = tenantId.trim();
+  const key = getLedgerKeyForTenant(cleanTenant);
   const docPayload = {
     ...canonical,
     key,
-    tenant_id: resolvedTenant,
+    tenant_id: cleanTenant,
   };
 
   if (mongoose.connection.readyState === 1) {
@@ -137,7 +146,7 @@ export async function saveActiveReceivablesLedger(canonical, tenantId = null) {
       { upsert: true, new: true }
     );
   }
-  if (isLegacyDefaultTenant(tenantId)) {
+  if (isLegacyDefaultTenant(cleanTenant)) {
     for (const target of [BUNDLED_RECEIVABLES_JSON, REPO_RECEIVABLES_JSON]) {
       await fs.mkdir(path.dirname(target), { recursive: true }).catch(() => {});
       await fs.writeFile(target, JSON.stringify(docPayload, null, 2), 'utf8').catch(() => {});

@@ -134,9 +134,23 @@ router.post('/tasks', async (req, res) => {
     }
 
     const reqTenant = resolveRequestTenantId(req);
+    if (!reqTenant) {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        message: 'A valid tenant assignment is required.',
+      });
+    }
     // Resolve or validate the assigned agent within this company
     let targetAgentId = assignedAgentId;
-    if (!targetAgentId) {
+    if (targetAgentId) {
+      const ownedAgent = await User.findOne({ _id: targetAgentId, tenant_id: reqTenant }).select('_id').lean();
+      if (!ownedAgent) {
+        return res.status(HTTP_STATUS.NOT_FOUND).json({
+          success: false,
+          message: 'Assigned field agent not found in your company.',
+        });
+      }
+    } else {
       const defaultAgent = await User.findOne({ role: USER_ROLES.FIELD_AGENT, tenant_id: reqTenant });
       if (defaultAgent) {
         targetAgentId = defaultAgent._id;
@@ -209,7 +223,8 @@ router.post('/tasks', async (req, res) => {
  */
 router.get('/:taskId', async (req, res) => {
   try {
-    const task = await FieldAgentTask.findOne({ taskId: req.params.taskId })
+    const tIdFilter = tenantFilter(req, { field: 'tenantId', allowAllForSuperAdmin: true });
+    const task = await FieldAgentTask.findOne({ taskId: req.params.taskId, ...tIdFilter })
       .populate('assignedAgentId', 'name email role');
 
     if (!task) {
@@ -238,7 +253,8 @@ router.get('/:taskId', async (req, res) => {
 router.post('/:taskId/approve', async (req, res) => {
   try {
     const { notes } = req.body || {};
-    const task = await FieldAgentTask.findOne({ taskId: req.params.taskId })
+    const tIdFilter = tenantFilter(req, { field: 'tenantId', allowAllForSuperAdmin: true });
+    const task = await FieldAgentTask.findOne({ taskId: req.params.taskId, ...tIdFilter })
       .populate('assignedAgentId', 'name email');
 
     if (!task) {
@@ -306,7 +322,8 @@ router.post('/:taskId/reject', async (req, res) => {
     const { reason } = req.body || {};
     const rejectionReason = reason || 'Storefront signboard or geofence verification failed inspection';
 
-    const task = await FieldAgentTask.findOne({ taskId: req.params.taskId })
+    const tIdFilter = tenantFilter(req, { field: 'tenantId', allowAllForSuperAdmin: true });
+    const task = await FieldAgentTask.findOne({ taskId: req.params.taskId, ...tIdFilter })
       .populate('assignedAgentId', 'name email');
 
     if (!task) {

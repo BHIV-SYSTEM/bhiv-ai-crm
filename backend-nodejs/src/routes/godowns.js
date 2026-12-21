@@ -94,6 +94,12 @@ router.post(
   async (req, res) => {
     try {
       const tenantId = resolveRequestTenantId(req);
+      if (!tenantId) {
+        return res.status(HTTP_STATUS.FORBIDDEN).json({
+          success: false,
+          message: 'A valid tenant assignment is required',
+        });
+      }
       const { name, code, address, city, state, managerName, phone, isDefault } = req.body;
 
       if (isDefault) {
@@ -156,6 +162,12 @@ router.post(
       }
       if (!canAccessTenantDoc(req, product) || !canAccessTenantDoc(req, godown)) {
         return res.status(HTTP_STATUS.FORBIDDEN).json({ success: false, message: 'Forbidden' });
+      }
+      if (product.tenant_id !== godown.tenant_id) {
+        return res.status(HTTP_STATUS.FORBIDDEN).json({
+          success: false,
+          message: 'Product and godown must belong to the same company',
+        });
       }
 
       const prevTotal = Number(product.stockQuantity || 0);

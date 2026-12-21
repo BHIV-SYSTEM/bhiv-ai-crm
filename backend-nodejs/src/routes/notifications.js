@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { protect } from '../middleware/auth.js';
+import { isAdminOrManager } from '../middleware/authorize.js';
 import Notification from '../models/Notification.js';
 import {
   getPublicVapidKey,
@@ -7,7 +8,7 @@ import {
   removeUserPushSubscription,
   notifyAdminsAndManagers,
 } from '../services/pushNotificationService.js';
-import { resolveRequestTenantId } from '../utils/tenantScope.js';
+import { resolveRequestTenantId, tenantFilter } from '../utils/tenantScope.js';
 
 /**
  * /api/notifications — SETU operational inbox (orders, shipping, invoices).
@@ -25,7 +26,8 @@ router.get('/', async (req, res) => {
   try {
     const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 100);
-    const query = { userId: req.user._id };
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
+    const query = { ...tFilter, userId: req.user._id };
     if (req.query.unreadOnly === 'true') query.read = false;
 
     const [items, total, unread] = await Promise.all([
@@ -35,7 +37,7 @@ router.get('/', async (req, res) => {
         .limit(limit)
         .lean(),
       Notification.countDocuments(query),
-      Notification.countDocuments({ userId: req.user._id, read: false }),
+      Notification.countDocuments({ ...tFilter, userId: req.user._id, read: false }),
     ]);
 
     res.json({
@@ -52,7 +54,8 @@ router.get('/', async (req, res) => {
 /** GET /api/notifications/unread-count */
 router.get('/unread-count', async (req, res) => {
   try {
-    const count = await Notification.countDocuments({ userId: req.user._id, read: false });
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
+    const count = await Notification.countDocuments({ ...tFilter, userId: req.user._id, read: false });
     res.json({ success: true, data: { count } });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message || 'Failed to count notifications' });
@@ -62,8 +65,9 @@ router.get('/unread-count', async (req, res) => {
 /** PUT /api/notifications/:id/read — only ever flips the caller's own row. */
 router.put('/:id/read', async (req, res) => {
   try {
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
     const updated = await Notification.findOneAndUpdate(
-      { _id: req.params.id, userId: req.user._id },
+      { _id: req.params.id, ...tFilter, userId: req.user._id },
       { $set: { read: true, readAt: new Date() } },
       { new: true }
     ).lean();
@@ -79,8 +83,9 @@ router.put('/:id/read', async (req, res) => {
 /** PUT /api/notifications/read-all */
 router.put('/read-all', async (req, res) => {
   try {
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
     const result = await Notification.updateMany(
-      { userId: req.user._id, read: false },
+      { ...tFilter, userId: req.user._id, read: false },
       { $set: { read: true, readAt: new Date() } }
     );
     res.json({ success: true, data: { modified: result.modifiedCount || 0 } });
@@ -135,10 +140,14 @@ router.post('/push-unsubscribe', async (req, res) => {
 });
 
 /** POST /api/notifications/test-push */
-router.post('/test-push', async (req, res) => {
+router.post('/test-push', isAdminOrManager, async (req, res) => {
   try {
+    const tenantId = resolveRequestTenantId(req, { allowAllForSuperAdmin: false });
+    if (!tenantId) {
+      return res.status(403).json({ success: false, message: 'A valid tenant assignment is required.' });
+    }
     await notifyAdminsAndManagers({
-      tenantId: resolveRequestTenantId(req),
+      tenantId,
       type: 'system',
       level: 'info',
       title: 'SETU Phone Alerts Active',

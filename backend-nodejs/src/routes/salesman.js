@@ -610,7 +610,10 @@ router.post('/visits/:visitId/photo', handlePhotoUpload, async (req, res) => {
       });
     }
 
-    storedProof = await storeProofImage(req.file.buffer);
+    storedProof = await storeProofImage(req.file.buffer, {
+      tenantId: visit.tenantId || req.user.tenant_id,
+      uploadedBy: req.user._id,
+    });
     const photoEntry = {
       proofId: randomUUID(),
       fileReference: storedProof.fileReference,

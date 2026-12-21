@@ -39,6 +39,7 @@ import { formatRelativeTime, formatDateTime } from '@/utils/dateUtils';
 import { resolveApiAssetUrl } from '@/utils/constants';
 import { StoreTransactionSummaryModal } from '../components/store/StoreTransactionSummaryModal';
 import { CreateFieldTaskModal } from '../components/field/CreateFieldTaskModal';
+import AuthImage from '../components/common/AuthImage';
 
 // Fallback high-res storefront images for realistic visual review
 const STOREFRONT_FALLBACKS = {
@@ -589,7 +590,7 @@ export const FieldProofReviews = () => {
                         className="relative rounded-2xl overflow-hidden border border-border bg-black/95 aspect-video flex items-center justify-center group shadow-xl cursor-pointer"
                         title="Click to view full-resolution photo"
                       >
-                        <img
+                        <AuthImage
                           src={getProofImageSrc(activeTask)}
                           alt={`Storefront proof for ${activeTask.store?.name}`}
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
@@ -1046,7 +1047,7 @@ export const FieldProofReviews = () => {
             </div>
 
             <div className="mt-4 rounded-2xl overflow-hidden border border-zinc-800 max-h-[75vh] flex items-center justify-center bg-black">
-              <img
+              <AuthImage
                 src={getProofImageSrc(activeTask)}
                 alt="Storefront signboard full resolution"
                 className="max-h-[75vh] w-auto object-contain"

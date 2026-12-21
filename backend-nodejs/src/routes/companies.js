@@ -8,7 +8,7 @@ import Product from '../models/Product.js';
 import { protect } from '../middleware/auth.js';
 import { isSuperAdmin, isAdminOrManager } from '../middleware/authorize.js';
 import { validate } from '../middleware/validate.js';
-import { HTTP_STATUS, USER_ROLES, DEFAULT_TENANT_ID, TENANT_MODULE_KEYS } from '../config/constants.js';
+import { HTTP_STATUS, USER_ROLES, TENANT_MODULE_KEYS } from '../config/constants.js';
 import { resolveRequestTenantId } from '../utils/tenantScope.js';
 import { getDefaultEnabledModules } from '../services/rbacService.js';
 
@@ -51,7 +51,7 @@ router.get('/my', async (req, res) => {
         data: {
           isPlatformAdmin: true,
           company: activeCompany || {
-            tenant_id: req.user.tenant_id || DEFAULT_TENANT_ID,
+            tenant_id: req.user.tenant_id,
             name: 'SETU Platform (All Companies)',
             code: 'PLATFORM',
             isActive: true,
@@ -60,7 +60,13 @@ router.get('/my', async (req, res) => {
       });
     }
 
-    const tenantId = req.user.tenant_id || DEFAULT_TENANT_ID;
+    const tenantId = resolveRequestTenantId(req, { allowAllForSuperAdmin: false });
+    if (!tenantId) {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        message: 'A valid tenant assignment is required.',
+      });
+    }
     const company = await Company.findOne({ tenant_id: tenantId }).lean();
     return res.json({
       success: true,
@@ -89,6 +95,12 @@ router.get('/my', async (req, res) => {
 router.put('/my/settings', isAdminOrManager, async (req, res) => {
   try {
     const tenantId = resolveRequestTenantId(req);
+    if (!tenantId) {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        message: 'A valid tenant assignment is required.',
+      });
+    }
     const company = await Company.findOne({ tenant_id: tenantId });
     if (!company) {
       return res.status(HTTP_STATUS.NOT_FOUND).json({

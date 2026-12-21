@@ -3,6 +3,10 @@ import multer from 'multer';
 
 import { storeProofImage, deleteProofImage, getProofImage } from '../services/fieldAgent/proofStorageService.js';
 import { randomUUID } from 'node:crypto';
+import FieldAgentTask from '../models/FieldAgentTask.js';
+import FieldAgentProofFile from '../models/FieldAgentProofFile.js';
+import { protect } from '../middleware/auth.js';
+import { USER_ROLES } from '../config/constants.js';
 
 import { fieldAgentAuth } from '../middleware/fieldAgentAuth.js';
 
@@ -115,10 +119,10 @@ router.patch(
 
 /**
  * GET /api/field-agent/proof/:reference
- * Serves stored storefront proof image. Publicly accessible by proof reference ID
- * so browsers can render <img> tags directly without custom auth headers.
+ * Serves stored storefront proof image with strict authentication, tenant ownership,
+ * and private no-store caching headers.
  */
-router.get('/proof/:reference', async (req, res) => {
+router.get('/proof/:reference', protect, async (req, res) => {
   try {
     let { reference } = req.params;
     if (!reference) {
@@ -132,10 +136,49 @@ router.get('/proof/:reference', async (req, res) => {
       reference = `proof:${reference}`;
     }
 
-    const { buffer, mimeType } = await getProofImage(reference);
+    const isSuperAdmin = req.user.role === USER_ROLES.SUPER_ADMIN;
+    if (!isSuperAdmin) {
+      const userTenant = typeof req.user.tenant_id === 'string' ? req.user.tenant_id.trim() : '';
+      if (!userTenant) {
+        return res.status(403).json({
+          success: false,
+          message: 'A valid tenant assignment is required.',
+        });
+      }
+
+      const [proofMeta, owningTask] = await Promise.all([
+        FieldAgentProofFile.findOne({ fileReference: reference }).select('tenantId uploadedBy').lean(),
+        FieldAgentTask.findOne({ 'proof.fileReference': reference }).select('tenantId assignedAgentId').lean(),
+      ]);
+
+      const proofTenant = proofMeta?.tenantId || owningTask?.tenantId || null;
+      if (!proofTenant || proofTenant !== userTenant) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: proof image belongs to another company.',
+        });
+      }
+
+      if (
+        req.user.role === USER_ROLES.FIELD_AGENT &&
+        owningTask &&
+        String(owningTask.assignedAgentId) !== String(req.user._id)
+      ) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: proof image belongs to another agent.',
+        });
+      }
+    }
+
+    const { buffer, mimeType } = await getProofImage(reference, {
+      tenantId: req.user.tenant_id,
+      allowCrossTenant: isSuperAdmin,
+    });
     res.setHeader('Content-Type', mimeType);
     res.setHeader('Content-Length', buffer.length);
-    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     return res.status(200).send(buffer);
   } catch (error) {
     return handleError(res, error);
@@ -323,7 +366,10 @@ router.post('/tasks/:taskId/proof', handleProofUpload, async (req, res) => {
       });
     }
 
-    storedProof = await storeProofImage(req.file.buffer);
+    storedProof = await storeProofImage(req.file.buffer, {
+      tenantId: req.user.tenant_id,
+      uploadedBy: req.user._id,
+    });
 
     const result = await submitPersistentAgentProof({
       taskId: req.params.taskId,

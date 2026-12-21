@@ -43,6 +43,7 @@ import Card, { CardHeader, CardTitle, CardContent } from '@/components/common/ui
 import MetricCard from '@/components/common/charts/MetricCard';
 import Button from '@/components/common/ui/Button';
 import Badge from '@/components/common/ui/Badge';
+import AuthImage from '@/components/common/AuthImage';
 import { Modal } from '@/components/common/ui/Modal';
 import {
   Table,
@@ -1150,7 +1151,7 @@ export const SalesmanTracking = () => {
                                 onClick={() => setZoomPhotoUrl(imgSrc)}
                                 className="group relative w-28 h-20 rounded-lg overflow-hidden border border-border"
                               >
-                                <img
+                                <AuthImage
                                   src={imgSrc}
                                   alt="Shop proof"
                                   className="w-full h-full object-cover group-hover:scale-105 transition"
@@ -1651,7 +1652,7 @@ export const SalesmanTracking = () => {
         size="lg"
       >
         {zoomPhotoUrl && (
-          <img
+          <AuthImage
             src={zoomPhotoUrl}
             alt="Zoomed shop proof"
             className="w-full max-h-[75vh] object-contain rounded-xl"

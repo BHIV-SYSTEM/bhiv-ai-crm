@@ -105,9 +105,17 @@ router.post('/', isAdminOrManager, [
       });
     }
 
+    const tenantId = resolveRequestTenantId(req);
+    if (!tenantId) {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        message: 'A valid tenant assignment is required'
+      });
+    }
+
     const productData = {
       ...req.body,
-      tenant_id: resolveRequestTenantId(req),
+      tenant_id: tenantId,
       createdBy: req.user._id
     };
 
@@ -190,8 +198,8 @@ router.put('/:id', isAdminOrManager, async (req, res) => {
     const updatePayload = { ...req.body };
     delete updatePayload.tenant_id;
 
-    const product = await Product.findByIdAndUpdate(
-      req.params.id,
+    const product = await Product.findOneAndUpdate(
+      { _id: req.params.id, tenant_id: existing.tenant_id },
       { $set: updatePayload },
       { new: true, runValidators: true }
     );

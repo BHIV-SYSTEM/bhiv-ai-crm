@@ -6,7 +6,7 @@ import User from '../models/User.js';
 import { protect } from '../middleware/auth.js';
 import { isAdmin, requireCapability } from '../middleware/authorize.js';
 import { validate } from '../middleware/validate.js';
-import { DEFAULT_TENANT_ID, HTTP_STATUS, USER_ROLES } from '../config/constants.js';
+import { HTTP_STATUS, USER_ROLES } from '../config/constants.js';
 import { resolveRequestTenantId } from '../utils/tenantScope.js';
 import {
   buildBiqosConsolidatedFeed,
@@ -35,11 +35,19 @@ const cxoOrMachineAuth = (capabilityAction = 'view') => {
       (process.env.NODE_ENV !== 'production' ? 'dev-setu-integration-key-2026' : undefined);
 
     if (integrationKey && timingSafeStringEqual(req.get('X-SETU-API-Key'), integrationKey)) {
+      const requestedTenant = req.get('x-tenant-id') || req.query.tenant_id || '';
+      const cleanTenant = typeof requestedTenant === 'string' ? requestedTenant.trim() : '';
+      if (!cleanTenant || cleanTenant.toLowerCase() === 'all') {
+        return res.status(HTTP_STATUS.FORBIDDEN).json({
+          success: false,
+          message: 'X-Tenant-Id header or tenant_id query parameter is required for machine access.',
+        });
+      }
       req.isMachineCaller = true;
       req.user = {
         _id: null,
         role: USER_ROLES.SUPER_ADMIN,
-        tenant_id: req.get('x-tenant-id') || req.query.tenant_id || DEFAULT_TENANT_ID,
+        tenant_id: cleanTenant,
       };
       return next();
     }
@@ -109,10 +117,24 @@ router.post(
   async (req, res) => {
     try {
       const tenantId = resolveRequestTenantId(req);
+      if (!tenantId) {
+        return res.status(HTTP_STATUS.FORBIDDEN).json({
+          success: false,
+          message: 'A valid tenant assignment is required.',
+        });
+      }
       const { persona, title, description = '', assignedTo = null, departmentId = null, priority = 'HIGH' } = req.body;
 
       let assigneeId = assignedTo;
-      if (!assigneeId) {
+      if (assigneeId) {
+        const ownedAssignee = await User.findOne({ _id: assigneeId, tenant_id: tenantId }).select('_id').lean();
+        if (!ownedAssignee) {
+          return res.status(HTTP_STATUS.NOT_FOUND).json({
+            success: false,
+            message: 'Assigned user not found in this company.',
+          });
+        }
+      } else {
         const fallbackUser = await User.findOne({
           tenant_id: tenantId,
           isActive: true,

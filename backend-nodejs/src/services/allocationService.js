@@ -1,5 +1,6 @@
 import Company from '../models/Company.js';
 import Dealer from '../models/Dealer.js';
+import Godown from '../models/Godown.js';
 import InventoryLog from '../models/InventoryLog.js';
 import Order from '../models/Order.js';
 import Product from '../models/Product.js';
@@ -235,18 +236,34 @@ export async function sortOrdersByAllocationPolicy(orders = [], tenantId, policy
  * so two simultaneous orders can never allocate the same stock units.
  */
 export async function reserveProductUnitsAtomic({
+  tenantId,
   productId,
   requestedQty,
   allowPartial = true,
   godownId = null,
   session = null,
 }) {
+  if (!tenantId || typeof tenantId !== 'string' || !tenantId.trim()) {
+    throw new Error('tenantId is required for atomic stock reservation');
+  }
+  const cleanTenantId = tenantId.trim();
   const qty = Math.max(1, Number(requestedQty || 1));
 
-  // Attempt 1: Reserve full requested quantity atomically
+  if (godownId) {
+    const ownedGodown = await Godown.findOne({ _id: godownId, tenant_id: cleanTenantId })
+      .select('_id')
+      .session(session)
+      .lean();
+    if (!ownedGodown) {
+      throw new Error('Godown not found for tenant');
+    }
+  }
+
+  // Attempt 1: Reserve full requested quantity atomically (strictly tenant-scoped)
   const fullUpdate = await Product.findOneAndUpdate(
     {
       _id: productId,
+      tenant_id: cleanTenantId,
       isActive: true,
       $expr: {
         $gte: [{ $subtract: ['$stockQuantity', { $ifNull: ['$reservedQuantity', 0] }] }, qty],
@@ -267,8 +284,8 @@ export async function reserveProductUnitsAtomic({
     };
   }
 
-  // Attempt 2: Partial reservation loop (race-safe)
-  const latest = await Product.findById(productId).session(session);
+  // Attempt 2: Partial reservation loop (race-safe, tenant-scoped)
+  const latest = await Product.findOne({ _id: productId, tenant_id: cleanTenantId }).session(session);
   if (!latest || !latest.isActive) {
     return { product: latest, allocatedQty: 0, backorderQty: qty, godownId: null, godownName: '' };
   }
@@ -278,7 +295,10 @@ export async function reserveProductUnitsAtomic({
 
   if (allowPartial) {
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      const current = attempt === 0 ? latest : await Product.findById(productId).session(session);
+      const current = attempt === 0
+        ? latest
+        : await Product.findOne({ _id: productId, tenant_id: cleanTenantId }).session(session);
+      if (!current) break;
       const avail = Math.max(0, Number(current.stockQuantity || 0) - Number(current.reservedQuantity || 0));
       const tryQty = Math.min(qty, avail);
       if (tryQty <= 0) break;
@@ -286,6 +306,7 @@ export async function reserveProductUnitsAtomic({
       const partialUpdate = await Product.findOneAndUpdate(
         {
           _id: productId,
+          tenant_id: cleanTenantId,
           $expr: {
             $gte: [{ $subtract: ['$stockQuantity', { $ifNull: ['$reservedQuantity', 0] }] }, tryQty],
           },
@@ -356,6 +377,7 @@ export async function ensureRestockRequestForShortfall({
 }) {
   if (!product) return null;
   const existing = await RestockRequest.findOne({
+    tenant_id: tenantId,
     productId: product._id,
     status: { $in: [RESTOCK_STATUS.PENDING, RESTOCK_STATUS.EMAIL_SENT] },
   }).session(session);
@@ -421,7 +443,7 @@ export async function convertReservationOnDispatch({ order, actorId }) {
     const qtyToDeduct = Number(item.allocatedQuantity ?? item.quantity ?? 0);
     if (qtyToDeduct <= 0) continue;
 
-    const product = await Product.findById(item.productId);
+    const product = await Product.findOne({ _id: item.productId, tenant_id: order.tenant_id });
     if (!product) continue;
 
     const previousStock = Number(product.stockQuantity || 0);
@@ -487,7 +509,7 @@ export async function releaseReservationOnCancel({ order, actorId }) {
     const qtyToRelease = Number(item.allocatedQuantity || 0);
     if (qtyToRelease <= 0) continue;
 
-    const product = await Product.findById(item.productId);
+    const product = await Product.findOne({ _id: item.productId, tenant_id: order.tenant_id });
     if (!product) continue;
 
     const releaseQty = Math.min(Number(product.reservedQuantity || 0), qtyToRelease);
@@ -570,6 +592,7 @@ export async function allocatePendingOrdersForProduct({ productId, tenantId }) {
       if (needed <= 0) continue;
 
       const resv = await reserveProductUnitsAtomic({
+        tenantId,
         productId,
         requestedQty: needed,
         allowPartial: policy.allowPartialFulfillment,

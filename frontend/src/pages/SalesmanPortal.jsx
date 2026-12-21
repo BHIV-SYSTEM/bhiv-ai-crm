@@ -43,6 +43,7 @@ import toast from 'react-hot-toast';
 import Card, { CardHeader, CardTitle, CardContent } from '../components/common/ui/Card';
 import Button from '../components/common/ui/Button';
 import Badge from '../components/common/ui/Badge';
+import AuthImage from '../components/common/AuthImage';
 import { LoadingSpinner } from '../components/common/ui/Spinner';
 import { useAuth } from '../context/MongoAuthContext';
 import { salesmanAPI } from '../services/api/salesmanAPI';
@@ -1456,7 +1457,7 @@ export const SalesmanPortal = () => {
                           key={ph.proofId}
                           className="rounded-lg border border-border overflow-hidden bg-muted/20"
                         >
-                          <img
+                          <AuthImage
                             src={resolveApiAssetUrl(ph.imageUrl)}
                             alt="Shop proof"
                             className="w-full h-24 object-cover"

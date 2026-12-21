@@ -6,6 +6,7 @@ import Product from '../models/Product.js';
 import Shipment from '../models/Shipment.js';
 import User from '../models/User.js';
 import Dealer from '../models/Dealer.js';
+import Godown from '../models/Godown.js';
 import InventoryLog from '../models/InventoryLog.js';
 import RestockRequest from '../models/RestockRequest.js';
 import { protect } from '../middleware/auth.js';
@@ -48,7 +49,7 @@ const DISPATCH_COURIERS = ['BlueDart Express', 'Delhivery', 'FedEx India', 'DTDC
  */
 const ensureShipmentForOrder = async (order) => {
   try {
-    const existing = await Shipment.findOne({ order_id: order.orderNumber });
+    const existing = await Shipment.findOne({ order_id: order.orderNumber, tenant_id: order.tenant_id });
     if (existing) return existing;
 
     const [created] = await Shipment.create([{
@@ -151,6 +152,7 @@ router.put('/:id/assign', isAdminOrManager, async (req, res) => {
     setImmediate(async () => {
       try {
         await Notification.notifyUsers([seller._id], {
+          tenant_id: order.tenant_id,
           type: 'shipment',
           level: 'info',
           title: `Parcel ${order.orderNumber} assigned to you`,
@@ -260,7 +262,22 @@ router.post('/check-availability', [
 ], validate, async (req, res) => {
   try {
     const tenantId = resolveRequestTenantId(req);
+    if (!tenantId) {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        message: 'A valid tenant assignment is required',
+      });
+    }
     const { items, godownId = null } = req.body;
+    if (godownId) {
+      const godown = await Godown.findOne({ _id: godownId, tenant_id: tenantId }).select('_id').lean();
+      if (!godown) {
+        return res.status(HTTP_STATUS.NOT_FOUND).json({
+          success: false,
+          message: 'Godown not found',
+        });
+      }
+    }
     const evaluation = await checkOrderAvailability({ tenantId, items, godownId });
     res.json({
       success: true,
@@ -285,6 +302,13 @@ router.post('/batch-allocate', [
 
   try {
     const orderTenant = resolveRequestTenantId(req);
+    if (!orderTenant) {
+      await session.abortTransaction();
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        message: 'A valid tenant assignment is required',
+      });
+    }
     const policy = await getCompanyAllocationPolicy(orderTenant);
     const { bookings } = req.body;
 
@@ -292,13 +316,53 @@ router.post('/batch-allocate', [
     const prepared = [];
     for (let idx = 0; idx < bookings.length; idx += 1) {
       const b = bookings[idx];
-      let dealer = b.dealerId ? await Dealer.findById(b.dealerId).lean() : null;
-      let customerUser = b.customerId ? await User.findById(b.customerId).lean() : null;
+      let dealer = null;
+      if (b.dealerId) {
+        dealer = await Dealer.findOne({ _id: b.dealerId, tenant_id: orderTenant }).session(session).lean();
+        if (!dealer) {
+          await session.abortTransaction();
+          return res.status(HTTP_STATUS.NOT_FOUND).json({
+            success: false,
+            message: `Dealer not found: ${b.dealerId}`,
+          });
+        }
+      }
+      let customerUser = null;
+      if (b.customerId) {
+        customerUser = await User.findOne({ _id: b.customerId, tenant_id: orderTenant }).session(session).lean();
+        if (!customerUser) {
+          await session.abortTransaction();
+          return res.status(HTTP_STATUS.NOT_FOUND).json({
+            success: false,
+            message: `Customer not found: ${b.customerId}`,
+          });
+        }
+      }
       if (!dealer && customerUser) {
         dealer = await ensureDealerForCustomerUser(customerUser, orderTenant);
       }
       if (!customerUser && dealer?.customerUserId) {
-        customerUser = await User.findById(dealer.customerUserId).lean();
+        customerUser = await User.findOne({ _id: dealer.customerUserId, tenant_id: orderTenant }).session(session).lean();
+      }
+      if (b.salesmanId) {
+        const sm = await User.findOne({ _id: b.salesmanId, tenant_id: orderTenant }).select('_id').session(session).lean();
+        if (!sm) {
+          await session.abortTransaction();
+          return res.status(HTTP_STATUS.NOT_FOUND).json({
+            success: false,
+            message: `Salesman not found: ${b.salesmanId}`,
+          });
+        }
+      }
+      if (b.godownId) {
+        const g = await Godown.findOne({ _id: b.godownId, tenant_id: orderTenant }).select('_id').session(session).lean();
+        if (!g) {
+          await session.abortTransaction();
+          return res.status(HTTP_STATUS.NOT_FOUND).json({
+            success: false,
+            message: `Godown not found: ${b.godownId}`,
+          });
+        }
       }
       const productIds = (b.items || []).map((it) => it.productId);
       const products = await Product.find({ _id: { $in: productIds }, tenant_id: orderTenant }).lean();
@@ -335,6 +399,7 @@ router.post('/batch-allocate', [
         totalRequested += qty;
 
         const resv = await reserveProductUnitsAtomic({
+          tenantId: orderTenant,
           productId: item.productId,
           requestedQty: qty,
           allowPartial: policy.allowPartialFulfillment,
@@ -496,12 +561,40 @@ router.post('/', [
       allowPartialOrHold = true,
     } = req.body;
     const orderTenant = resolveRequestTenantId(req);
+    if (!orderTenant) {
+      await session.abortTransaction();
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        message: 'A valid tenant assignment is required',
+      });
+    }
     const policy = await getCompanyAllocationPolicy(orderTenant);
 
-    // Resolve dealer & customer linkage
+    if (requestedGodownId) {
+      const godown = await Godown.findOne({ _id: requestedGodownId, tenant_id: orderTenant })
+        .select('_id')
+        .session(session)
+        .lean();
+      if (!godown) {
+        await session.abortTransaction();
+        return res.status(HTTP_STATUS.NOT_FOUND).json({
+          success: false,
+          message: 'Godown not found',
+        });
+      }
+    }
+
+    // Resolve dealer & customer linkage (strictly tenant-scoped)
     let dealerDoc = null;
     if (requestedDealerId) {
       dealerDoc = await Dealer.findOne({ _id: requestedDealerId, tenant_id: orderTenant }).session(session);
+      if (!dealerDoc) {
+        await session.abortTransaction();
+        return res.status(HTTP_STATUS.NOT_FOUND).json({
+          success: false,
+          message: 'Dealer not found',
+        });
+      }
     }
 
     let orderCustomerId = req.user._id;
@@ -509,16 +602,26 @@ router.post('/', [
 
     if (!isBuyerRole(req.user.role)) {
       if (requestedCustomerId) {
-        const custUser = await User.findById(requestedCustomerId).session(session);
-        if (custUser) {
-          orderCustomerId = custUser._id;
-          shippingInfo = custUser.shopDetails || shippingInfo;
-          if (!dealerDoc) {
-            dealerDoc = await ensureDealerForCustomerUser(custUser, orderTenant);
-          }
+        const custUser = await User.findOne({ _id: requestedCustomerId, tenant_id: orderTenant }).session(session);
+        if (!custUser) {
+          await session.abortTransaction();
+          return res.status(HTTP_STATUS.NOT_FOUND).json({
+            success: false,
+            message: 'Customer not found',
+          });
+        }
+        orderCustomerId = custUser._id;
+        shippingInfo = custUser.shopDetails || shippingInfo;
+        if (!dealerDoc) {
+          dealerDoc = await ensureDealerForCustomerUser(custUser, orderTenant);
         }
       } else if (dealerDoc?.customerUserId) {
-        orderCustomerId = dealerDoc.customerUserId;
+        const dealerUser = await User.findOne({ _id: dealerDoc.customerUserId, tenant_id: orderTenant })
+          .select('_id')
+          .session(session);
+        if (dealerUser) {
+          orderCustomerId = dealerUser._id;
+        }
         shippingInfo = {
           shopName: dealerDoc.shopName || dealerDoc.name,
           address: dealerDoc.address,
@@ -527,6 +630,20 @@ router.post('/', [
       }
     } else if (!dealerDoc) {
       dealerDoc = await ensureDealerForCustomerUser(req.user, orderTenant);
+    }
+
+    if (req.user.role !== USER_ROLES.SALESMAN && requestedSalesmanId) {
+      const sm = await User.findOne({ _id: requestedSalesmanId, tenant_id: orderTenant })
+        .select('_id')
+        .session(session)
+        .lean();
+      if (!sm) {
+        await session.abortTransaction();
+        return res.status(HTTP_STATUS.NOT_FOUND).json({
+          success: false,
+          message: 'Salesman not found',
+        });
+      }
     }
 
     const resolvedSalesmanId =
@@ -547,19 +664,12 @@ router.post('/', [
       const qty = Math.max(1, Number(item.quantity || 1));
       totalRequested += qty;
 
-      const existingProd = await Product.findById(item.productId).session(session);
+      const existingProd = await Product.findOne({ _id: item.productId, tenant_id: orderTenant }).session(session);
       if (!existingProd) {
         await session.abortTransaction();
         return res.status(HTTP_STATUS.NOT_FOUND).json({
           success: false,
           message: `Product not found: ${item.productId}`
-        });
-      }
-      if (existingProd.tenant_id && existingProd.tenant_id !== orderTenant) {
-        await session.abortTransaction();
-        return res.status(HTTP_STATUS.FORBIDDEN).json({
-          success: false,
-          message: `Product ${existingProd.name} belongs to another company`
         });
       }
       if (!existingProd.isActive) {
@@ -583,6 +693,7 @@ router.post('/', [
       }
 
       const resv = await reserveProductUnitsAtomic({
+        tenantId: orderTenant,
         productId: existingProd._id,
         requestedQty: qty,
         allowPartial: allowPartialOrHold && policy.allowPartialFulfillment,
@@ -868,7 +979,7 @@ router.get('/:id/tracking', async (req, res) => {
       });
     }
 
-    const shipment = await Shipment.findOne({ order_id: order.orderNumber }).lean();
+    const shipment = await Shipment.findOne({ order_id: order.orderNumber, tenant_id: order.tenant_id }).lean();
 
     const placedAt = order.tracking?.placedAt || order.createdAt;
     const dispatchedAt = order.tracking?.dispatchedAt || null;
@@ -1035,7 +1146,7 @@ router.put('/:id/dispatch', isShopFloor, async (req, res) => {
     // Notify customer (email) after dispatch
     setImmediate(async () => {
       try {
-        const customer = await User.findById(order.customerId).select('name email');
+        const customer = await User.findOne({ _id: order.customerId, tenant_id: order.tenant_id }).select('name email');
         if (customer?.email) {
           await emailService.sendOrderDispatched(order, customer);
         }
@@ -1048,6 +1159,7 @@ router.put('/:id/dispatch', isShopFloor, async (req, res) => {
     setImmediate(async () => {
       try {
         await Notification.notifyUsers([order.customerId], {
+          tenant_id: order.tenant_id,
           type: 'shipment',
           level: 'info',
           title: `Order ${order.orderNumber} dispatched`,
@@ -1100,6 +1212,12 @@ router.put('/:id/deliver', isCustomer, async (req, res) => {
         message: 'Order not found'
       });
     }
+    if (!canAccessTenantDoc(req, order)) {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        message: 'Forbidden: order belongs to another company'
+      });
+    }
 
     // Verify order belongs to customer
     if (order.customerId.toString() !== req.user._id.toString()) {
@@ -1125,7 +1243,7 @@ router.put('/:id/deliver', isCustomer, async (req, res) => {
     // Logistics: reflect delivery on the shipment record (if one exists)
     try {
       await Shipment.updateOne(
-        { order_id: order.orderNumber },
+        { order_id: order.orderNumber, tenant_id: order.tenant_id },
         { $set: { status: 'DELIVERED' } }
       );
     } catch (e) {
@@ -1135,7 +1253,7 @@ router.put('/:id/deliver', isCustomer, async (req, res) => {
     // Notify customer (email) after delivery confirmation
     setImmediate(async () => {
       try {
-        const customer = await User.findById(order.customerId).select('name email');
+        const customer = await User.findOne({ _id: order.customerId, tenant_id: order.tenant_id }).select('name email');
         if (customer?.email) {
           await emailService.sendOrderDelivered(order, customer);
         }
@@ -1155,6 +1273,7 @@ router.put('/:id/deliver', isCustomer, async (req, res) => {
     setImmediate(async () => {
       try {
         await Notification.notifyUsers([order.customerId], {
+          tenant_id: order.tenant_id,
           type: 'invoice',
           level: 'success',
           title: `Order ${order.orderNumber} delivered`,
