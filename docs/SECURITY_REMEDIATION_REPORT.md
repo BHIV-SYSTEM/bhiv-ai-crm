@@ -113,6 +113,7 @@ Standard MongoDB Atlas/disk encryption at rest protects **only against physical 
 | OPEN-04 | Break-Glass IAM | Time-limited audited emergency access workflow & Atlas RBAC separation | Configure Cloud/Atlas IAM policies & SIEM alerting |
 | OPEN-05 | Pre-existing Tests & Lint | **RESOLVED** — Fixed `mitraProductService.js` (`118/118` bare `npm test` pass) and cleaned all pre-existing frontend ESLint errors/warnings (`0 errors, 0 warnings`); gated in CI | Keep `npm test` + `npm run lint` mandatory in `.github/workflows/deploy.yml` |
 | OPEN-06 | Live DB E2E & PR | Two-tenant live MongoDB E2E run, Socket.IO live server test, and independent peer code review | Run live staging verification against MongoDB, open PR, complete independent security review |
+| OPEN-07 | Transitive NPM CVEs | Non-breaking `npm audit fix` applied, but critical advisories remain in transitive deps requiring major/breaking upgrades (`mongoose@8`->`mongodb`, `pdfjs-dist`/`canvas`->`@mapbox/node-pre-gyp`->`tar`); CI audit steps set `continue-on-error: true` to stay visible without blocking deploy | Schedule and regression-test `mongoose@9` / `pdfjs-dist` upgrades (or remove `canvas` optional binary chain), then drop `continue-on-error: true` |
 
 ---
 

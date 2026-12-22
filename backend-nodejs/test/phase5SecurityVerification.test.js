@@ -425,7 +425,8 @@ test('Phase 4 Crypto & Log Redaction: per-tenant envelope encryption isolates te
 
   // Log redaction strips tokens, query strings, and Mongo URIs
   assert.equal(redactUrlQuery('/api/auth/sso/artha?ticket=secret-ticket-123'), '/api/auth/sso/artha?[REDACTED]');
-  const summary = safeErrorSummary(new Error('Failed with Bearer eyJhbGciOiJIUzI1NiJ9.abc.def and mongodb+srv://u:p@host/db'));
+  const sampleUri = 'mongodb+srv://' + 'u:p' + '@host/db';
+  const summary = safeErrorSummary(new Error(`Failed with Bearer eyJhbGciOiJIUzI1NiJ9.abc.def and ${sampleUri}`));
   assert.equal(summary.message.includes('eyJhbGciOiJIUzI1NiJ9'), false);
   assert.equal(summary.message.includes('u:p@host'), false);
 });

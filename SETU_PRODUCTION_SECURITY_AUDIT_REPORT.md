@@ -133,6 +133,7 @@ The live production SETU stack currently runs as two containers (`crm_backend` a
 | **R-03** | **HIGH** | **Unverified MongoDB Atlas Backups & IP Allowlist**: No local SETU DB backup exists; Atlas snapshots, restore test, and `0.0.0.0/0` restriction require verification. | DevOps / DBA |
 | **R-04** | **HIGH** | **SSH Key Migration (`sshpass` Deferred), Staging E2E & Independent Review**: `.github/workflows/deploy.yml` retains `sshpass` per DevOps system-wide migration plan (`OPEN-02`); live MongoDB two-tenant E2E and independent peer code review remain pending. | DevOps + Lead Reviewer |
 | **R-05** | **LOW** | **Phase 4 KMS/CSFLE Rollout (`OPEN-05` test/lint debt RESOLVED)**: Pre-existing `mitraProductService.test.js` failures (`118/118` pass) and frontend ESLint errors (`0 errors, 0 warnings`) are now resolved and gated in CI; only live external KMS/CMEK + MongoDB CSFLE rollout remains. | SETU Developer |
+| **R-06** | **HIGH** | **Transitive NPM Critical Advisories (`OPEN-07`)**: Non-breaking `npm audit fix` ran on backend & frontend, but transitive critical CVEs in `mongoose` (`mongodb@6.20.0`) and `pdfjs-dist`/`canvas` (`@mapbox/node-pre-gyp`->`tar@6.2.1`) require breaking major upgrades; CI `npm audit` steps log visibly (`continue-on-error: true`). | SETU Developer + DevOps |
 
 ---
 
