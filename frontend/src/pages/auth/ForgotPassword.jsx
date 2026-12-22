@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Mail, ArrowLeft, Loader2, AlertCircle, CheckCircle } from 'lucide-react';
 import AuthLayout from '../../components/auth/AuthLayout';
@@ -46,13 +46,13 @@ const ForgotPassword = () => {
               Email Sent!
             </h3>
             <p className="text-muted-foreground">
-              We've sent password reset instructions to <strong>{email}</strong>
+              We&apos;ve sent password reset instructions to <strong>{email}</strong>
             </p>
             <p className="text-sm text-muted-foreground mt-4">
               Please check your email and click the reset link to continue.
             </p>
             <p className="text-sm text-muted-foreground mt-2">
-              Didn't receive the email? Check your spam folder or{' '}
+              Didn&apos;t receive the email? Check your spam folder or{' '}
               <button
                 onClick={() => setSuccess(false)}
                 className="text-primary hover:underline"
@@ -83,7 +83,7 @@ const ForgotPassword = () => {
             Reset your password
           </h2>
           <p className="text-muted-foreground mt-2">
-            Enter your email address and we'll send you instructions to reset your password
+            Enter your email address and we&apos;ll send you instructions to reset your password
           </p>
         </div>
 

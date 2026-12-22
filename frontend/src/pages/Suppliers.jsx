@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import {
   Building2,
@@ -21,7 +21,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import apiClient from '@/services/api/baseAPI';
-import Card, { CardHeader, CardTitle, CardDescription, CardContent } from '@/components/common/ui/Card';
+import Card, { CardHeader, CardTitle, CardContent } from '@/components/common/ui/Card';
 import Button from '@/components/common/ui/Button';
 import Badge from '@/components/common/ui/Badge';
 import Modal from '@/components/common/ui/Modal';
@@ -233,6 +233,7 @@ export const Suppliers = () => {
 
   useEffect(() => {
     fetchSuppliers(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleOpenEdit = (supplier) => {

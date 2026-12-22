@@ -1,4 +1,4 @@
-import React, { useEffect, useCallback, useRef } from 'react';
+import { useEffect, useCallback, useRef } from 'react';
 import toast, { useToaster, resolveValue, ToastIcon } from 'react-hot-toast';
 import { X } from 'lucide-react';
 import { cn } from '@/utils/helpers';

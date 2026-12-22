@@ -1,4 +1,3 @@
-import React from 'react';
 import { AlertCircle, CheckCircle2, Info, XCircle, X } from 'lucide-react';
 import { cn } from '@/utils/helpers';
 

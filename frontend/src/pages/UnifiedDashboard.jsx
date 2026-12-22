@@ -1,14 +1,19 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  LayoutDashboard, Building2, Package, Truck, 
-  ShoppingCart, Bot, Mail, GraduationCap, Brain,
-  BarChart3, Store, Settings
+import { useState, useEffect } from 'react';
+import {
+  LayoutDashboard,
+  Building2,
+  Package,
+  Truck,
+  ShoppingCart,
+  Bot,
+  Mail,
+  GraduationCap,
+  Brain,
+  BarChart3,
+  Store,
 } from 'lucide-react';
 import Card, { CardHeader, CardTitle, CardContent } from '../components/common/ui/Card';
-import MetricCard from '../components/common/charts/MetricCard';
-import Button from '../components/common/ui/Button';
 import { LoadingSpinner } from '../components/common/ui/Spinner';
-import { unifiedAPI } from '../services/api/unifiedAPI';
 import Dashboard from './Dashboard';
 import CRM from './CRM';
 import Logistics from './Logistics';

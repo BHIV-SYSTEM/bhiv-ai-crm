@@ -1,7 +1,11 @@
-import React from 'react';
-import { 
-  BarChart as RechartsBarChart, Bar, XAxis, YAxis, 
-  CartesianGrid, Tooltip, ResponsiveContainer 
+import {
+  BarChart as RechartsBarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
 } from 'recharts';
 import Card, { CardHeader, CardTitle, CardContent } from '../ui/Card';
 

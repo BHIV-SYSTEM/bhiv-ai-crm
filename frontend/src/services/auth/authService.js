@@ -6,7 +6,7 @@ import { API_BASE_URL } from '@/utils/constants';
  */
 export const authService = {
   // Sign up - MongoDB backend handles user creation
-  async signUp({ email, password, firstName, lastName, companyName }) {
+  async signUp({ email, password, firstName, lastName }) {
     const response = await fetch(`${API_BASE_URL}/api/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -54,7 +54,7 @@ export const authService = {
   },
 
   // OAuth not implemented for MongoDB backend
-  async signInWithOAuth(provider) {
+  async signInWithOAuth() {
     throw new Error('OAuth login is not implemented in this version.');
   },
 
@@ -65,12 +65,12 @@ export const authService = {
   },
 
   // Password reset not implemented yet
-  async resetPassword(email) {
+  async resetPassword() {
     throw new Error('Password reset is not implemented yet.');
   },
 
   // Update password not implemented yet
-  async updatePassword(newPassword) {
+  async updatePassword() {
     throw new Error('Password update is not implemented yet.');
   },
 
@@ -104,20 +104,20 @@ export const authService = {
   },
 
   // Profile methods not needed with MongoDB backend
-  async createUserProfile(userId, profileData) {
+  async createUserProfile() {
     return null;
   },
 
-  async updateUserProfile(userId, updates) {
+  async updateUserProfile() {
     return null;
   },
 
-  async getUserProfile(userId) {
+  async getUserProfile() {
     return null;
   },
 
   // Email verification not implemented
-  async resendVerificationEmail(email) {
+  async resendVerificationEmail() {
     throw new Error('Email verification is not implemented yet.');
   }
 }

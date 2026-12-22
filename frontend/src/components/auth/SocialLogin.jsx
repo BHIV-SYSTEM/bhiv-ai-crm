@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import Button from '../common/ui/Button';
 import { Loader2 } from 'lucide-react';
 

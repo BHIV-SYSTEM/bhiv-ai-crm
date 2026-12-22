@@ -134,7 +134,10 @@ export const executeMitraProduct = async (
     account_id: envelope.context?.account_id || undefined,
     tenant_id: envelope.tenant_id || envelope.context?.tenant_id || undefined,
   };
-  const repository = repositoryFactory(context);
+  const repository =
+    typeof repositoryFactory === 'function'
+      ? repositoryFactory(context)
+      : repositoryFactory;
 
   const payload = envelope.payload;
   const query = String(payload.query || '').trim();

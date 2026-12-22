@@ -1,8 +1,7 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import toast from 'react-hot-toast';
 import {
   ShoppingCart,
-  TrendingUp,
   Activity,
   UserCheck,
   Boxes,
@@ -187,7 +186,11 @@ export const Dashboard = () => {
         }
       });
 
-      setSalesData(buckets.map(({ _minTime, _maxTime, ...rest }) => rest));
+      setSalesData(buckets.map((bucket) => ({
+        date: bucket.date,
+        orders: bucket.orders,
+        sales: bucket.sales,
+      })));
 
       setCategoryData([
         {

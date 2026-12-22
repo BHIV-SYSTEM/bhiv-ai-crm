@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import {
   X,
   Send,
@@ -8,15 +8,13 @@ import {
   Package,
   Plus,
   Trash2,
-  Navigation,
   UserCheck,
   Sparkles,
   Compass,
-  FileText
+  FileText,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import Button from '../common/ui/Button';
-import Badge from '../common/ui/Badge';
 import { fieldReviewAPI } from '../../services/api/fieldReviewAPI';
 import apiClient from '../../services/api/baseAPI';
 
@@ -514,7 +512,7 @@ export const CreateFieldTaskModal = ({ isOpen, onClose, onSuccess, initialDealer
             </div>
 
             <div className="space-y-2">
-              {items.map((item, idx) => (
+              {items.map((item) => (
                 <div key={item.id} className="flex items-center gap-2">
                   <input
                     type="text"

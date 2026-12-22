@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link2, Lock, Sparkles } from 'lucide-react';
 import Badge from '../components/common/ui/Badge';
 import EmbeddedAppFrame from '../components/common/EmbeddedAppFrame';
