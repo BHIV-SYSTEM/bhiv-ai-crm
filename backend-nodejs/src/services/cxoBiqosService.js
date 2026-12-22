@@ -16,6 +16,7 @@ import SalesmanVisit from '../models/SalesmanVisit.js';
 import { Project, Milestone } from '../models/Project.js';
 import { ORDER_ALLOCATION_STATUS, ORDER_STATUS, RESTOCK_STATUS, USER_ROLES } from '../config/constants.js';
 import { buildDepartmentalAndInfraRegistry } from './bhivRegistryService.js';
+import { computePmcHistoricalAndForecast } from './pmcService.js';
 
 export const CXO_PERSONAS = {
   CEO: {
@@ -124,7 +125,9 @@ export async function gatherTenantIntelligenceSnapshot({ tenantId, company = nul
     DealerMappingAudit.countDocuments({ tenant_id: tenantId }),
     Opportunity.find({ tenant_id: tenantId }).select('stage expectedValue').lean(),
     RestockRequest.countDocuments({ tenant_id: tenantId, status: RESTOCK_STATUS.PENDING }),
-    ControlTask.find({ tenant_id: tenantId }).select('status priority title').lean(),
+    ControlTask.find({ tenant_id: tenantId })
+      .select('status priority title dueDate approvedAt submittedAt updatedAt reopenedCount blockedSince evidenceRef traceId')
+      .lean(),
     WorkSession.countDocuments({ tenant_id: tenantId, status: 'ACTIVE' }),
     GeofenceAuditLog.find({ tenant_id: tenantId })
       .select('eventType allowed cappedByCompanyRestriction')
@@ -184,9 +187,11 @@ export async function gatherTenantIntelligenceSnapshot({ tenantId, company = nul
 
   const completedMilestones = milestones.filter((m) => m.status === 'COMPLETED').length;
   const totalDepartmentBudget = departments.reduce((s, d) => s + Number(d.budgetLimit || 0), 0);
+  const pmcIntelligence = computePmcHistoricalAndForecast({ projects, milestones, tasks });
 
   return {
     company: companyDoc,
+    pmcIntelligence,
     counts: {
       departments: departments.length,
       teams: teams.length,
@@ -338,9 +343,15 @@ export async function buildCxoBriefing({ tenantId, persona = 'CEO', company = nu
       kpis = [
         { label: 'Active Projects', value: String(counts.projects), sub: 'Tenant-isolated PMC' },
         { label: 'Milestones Completed', value: `${counts.completedMilestones}/${counts.milestones}`, sub: 'Across all projects' },
-        { label: 'Total Work Tasks', value: String(counts.tasks), sub: `${counts.completedTasks} closed` },
-        { label: 'Blocked / Escalated', value: String(counts.blockedTasks), sub: 'Needs escalation review' },
+        { label: 'Total Work Tasks', value: String(counts.tasks), sub: `${counts.completedTasks} closed · ${snap.pmcIntelligence?.actualHistorical?.deliveryRatePct ?? 0}% rate` },
+        { label: 'Blocked / Escalated', value: String(counts.blockedTasks), sub: `Evidence ${snap.pmcIntelligence?.actualHistorical?.evidenceCompletenessPct ?? 0}% · ${snap.pmcIntelligence?.predictiveForecast?.status || 'UNKNOWN'}` },
       ];
+      if (counts.blockedTasks > 0) {
+        signals.push({
+          severity: 'HIGH',
+          text: `${counts.blockedTasks} task(s) are currently BLOCKED or ESCALATED and require PMC/CXO unblocking.`,
+        });
+      }
       break;
 
     default:
@@ -412,6 +423,7 @@ export async function buildBiqosConsolidatedFeed({ tenantId, company = null }) {
       geofenceRejectedCheckins: snap.counts.geofenceRejected,
       geofenceClampedOverrides: snap.counts.geofenceClamped,
     },
+    pmc: snap.pmcIntelligence,
     biqosConnection: {
       configured: Boolean(ingestUrl),
       ingestUrl,

@@ -1,7 +1,144 @@
 import crypto from 'node:crypto';
+import ControlTask from '../models/ControlTask.js';
+import AiAgentAccount from '../models/AiAgentAccount.js';
+
+export const CONTROL_TASK_TRANSITIONS = {
+  PENDING: ['IN_PROGRESS', 'BLOCKED', 'ESCALATED'],
+  IN_PROGRESS: ['SUBMITTED', 'BLOCKED', 'ESCALATED', 'PENDING'],
+  BLOCKED: ['IN_PROGRESS', 'ESCALATED', 'PENDING'],
+  ESCALATED: ['IN_PROGRESS', 'BLOCKED', 'APPROVED'],
+  SUBMITTED: ['APPROVED', 'BLOCKED', 'ESCALATED'],
+  APPROVED: ['COMPLETED', 'BLOCKED'],
+  COMPLETED: [],
+};
 
 export function newTraceId(prefix = 'trc') {
   return `${prefix}_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+}
+
+/**
+ * Validates allowed state transitions in the canonical SETU PMC lifecycle.
+ */
+export function validateLifecycleTransition({ currentStatus, nextStatus }) {
+  if (!nextStatus) {
+    return { allowed: false, code: 'INVALID_STATE_TRANSITION', reason: 'Target status is required.' };
+  }
+  if (currentStatus === nextStatus) {
+    return { allowed: true, noOp: true };
+  }
+  const allowedTargets = CONTROL_TASK_TRANSITIONS[currentStatus];
+  if (!Array.isArray(allowedTargets)) {
+    return {
+      allowed: false,
+      code: 'INVALID_STATE_TRANSITION',
+      reason: `Unknown current task status '${currentStatus}'.`,
+    };
+  }
+  if (!allowedTargets.includes(nextStatus)) {
+    return {
+      allowed: false,
+      code: 'INVALID_STATE_TRANSITION',
+      reason: `Cannot transition task from ${currentStatus} to ${nextStatus}. Allowed: ${allowedTargets.join(', ') || 'none'}.`,
+    };
+  }
+  return { allowed: true };
+}
+
+/**
+ * Enforces evidenceRef presence when submitting for verification or closing a task.
+ */
+export function validateEvidenceForTransition({ nextStatus, evidenceRef }) {
+  if (!['SUBMITTED', 'APPROVED', 'COMPLETED'].includes(nextStatus)) {
+    return { allowed: true };
+  }
+  if (!evidenceRef || !String(evidenceRef).trim()) {
+    return {
+      allowed: false,
+      code: 'EVIDENCE_REQUIRED',
+      reason: `Transitioning to ${nextStatus} requires a non-empty evidenceRef.`,
+    };
+  }
+  return { allowed: true };
+}
+
+/**
+ * Checks whether a transition with the same transitionKey was already applied.
+ */
+export function isIdempotentTransitionReplay({ task, transitionKey }) {
+  const key = String(transitionKey || '').trim();
+  if (!key || !task) return false;
+  return task.lastTransitionKey === key;
+}
+
+/**
+ * Validates owner/reviewer confirmation, internal task dependencies, and capability readiness
+ * before authorising execution (transition to IN_PROGRESS).
+ */
+export async function validateAssignmentAndDependencies({
+  task,
+  tenantId,
+  findTasksByIds = null,
+  findAgentById = null,
+}) {
+  if (!task?.assignedTo) {
+    return {
+      allowed: false,
+      code: 'OWNER_CONFIRMATION_REQUIRED',
+      reason: 'Task must have a confirmed owner (assignedTo) before execution.',
+    };
+  }
+  if (!task?.reviewerId) {
+    return {
+      allowed: false,
+      code: 'REVIEWER_CONFIRMATION_REQUIRED',
+      reason: 'Task must have a designated independent reviewer (reviewerId) before execution.',
+    };
+  }
+
+  const depIds = Array.isArray(task.dependsOnTaskIds) ? task.dependsOnTaskIds.filter(Boolean) : [];
+  if (depIds.length > 0) {
+    const deps = findTasksByIds
+      ? await findTasksByIds(depIds, tenantId)
+      : await ControlTask.find({ _id: { $in: depIds }, tenant_id: tenantId })
+          .select('_id title status')
+          .lean();
+
+    const incomplete = deps.filter((d) => !['APPROVED', 'COMPLETED'].includes(d.status));
+    if (deps.length < depIds.length || incomplete.length > 0) {
+      return {
+        allowed: false,
+        code: 'DEPENDENCY_BLOCKED',
+        reason: 'One or more prerequisite dependency tasks are not yet approved/completed.',
+        blockingTaskIds: incomplete.map((d) => String(d._id)),
+      };
+    }
+  }
+
+  const cap = task.capabilityRef || {};
+  if (cap.actorType === 'AI_AGENT') {
+    if (!cap.agentAccountId) {
+      return {
+        allowed: false,
+        code: 'CAPABILITY_NOT_APPROVED',
+        reason: 'AI_AGENT execution requires a valid agentAccountId.',
+      };
+    }
+    const agent = findAgentById
+      ? await findAgentById(cap.agentAccountId, tenantId)
+      : await AiAgentAccount.findOne({ _id: cap.agentAccountId, tenant_id: tenantId })
+          .select('_id isActive executionMode')
+          .lean();
+
+    if (!agent || !agent.isActive) {
+      return {
+        allowed: false,
+        code: 'CAPABILITY_NOT_APPROVED',
+        reason: 'Assigned AI Agent account is missing or inactive.',
+      };
+    }
+  }
+
+  return { allowed: true };
 }
 
 /**

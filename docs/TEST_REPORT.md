@@ -1,13 +1,13 @@
 # SETU Verification & Test Report
 
-**Date:** 2026-12-17
+**Date:** 2026-12-19
 
 ## 1. Backend Syntax & Automated Tests (`backend-nodejs`)
 
-- **Command 1:** `node --test test/clientCustomizations.test.js test/salesmanWorkflow.test.js`
-  - **Result:** **23 / 23 passed** (`fail: 0`, `skipped: 0`, duration: `4834.288ms`)
+- **Command 1:** `node --test test/clientCustomizations.test.js test/salesmanWorkflow.test.js test/pmcLifecycle.test.js`
+  - **Result:** **29 / 29 passed** (`fail: 0`, `skipped: 0`)
 - **Command 2:** `node --test test/tenantIsolation.test.js`
-  - **Result:** **5 / 5 passed** (`fail: 0`, `skipped: 0`, duration: `1084.2963ms`)
+  - **Result:** **5 / 5 passed** (`fail: 0`, `skipped: 0`)
 - **Covered Suites:**
   - GPS radius priority (`Salesman > Dealer > Company > 500m`) + unbypassable company min/max clamp
   - Unified dealer matching (`GSTIN`, phone, normalized name) & conflict/provenance checks
@@ -20,6 +20,7 @@
   - Departmental & BHIV Infrastructure Registry honest classification (`NOT_CONFIGURED` when env unset)
   - 9 CXO personas & BIQOS `NOT_CONFIGURED` remote push guard
   - PMC freshness semantics (`LIVE`, `STALE`, `MISSING`, `BLOCKED`, `UNKNOWN`), independent reviewer self-approval block, and `INSUFFICIENT_DATA` forecasting threshold
+  - PMC workflow & lifecycle state machine (`CONTROL_TASK_TRANSITIONS`), idempotent intake/transition replay (`idempotencyKey`, `sourceSystem`/`sourceId`, `transitionKey`), mandatory `evidenceRef` gating, internal `dependsOnTaskIds` + `AiAgentAccount` capability checks, and `ControlTask` schema validation (`pmcLifecycle.test.js`)
   - Unauthenticated `401` enforcement across all customization, org, control-centre, capabilities, CXO, and BIQOS routes
   - Salesman 500m check-in & VAPID notification tests (`salesmanWorkflow.test.js`)
 
