@@ -23,8 +23,11 @@ WORKDIR /app
 # Copy dependencies and application code from builder stage with non-root ownership
 COPY --from=builder --chown=node:node /app /app
 
-RUN mkdir -p /app/logs /app/private-storage && chown -R node:node /app/logs /app/private-storage
+# Ensure writable runtime/log directories are owned by non-root user
+RUN mkdir -p /app/logs /app/uploads /app/.phase2-state /app/private-storage \
+  && chown -R node:node /app/logs /app/uploads /app/.phase2-state /app/private-storage
 
+# Run as non-root user
 USER node
 
 # Expose the API server port

@@ -165,6 +165,7 @@ jobs:
           printf '%s\n' "${{ secrets.CRM_ENV_FILE }}" > .env
           chmod 600 .env
           tar -czf deployment.tar.gz docker-compose.production.template.yml .env
+          chmod 600 deployment.tar.gz
           rm -f .env
 
       - name: Create SETU_CRM directory on VM
@@ -198,12 +199,19 @@ jobs:
             "${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }}" \
             "DOCKER_USERNAME_VAL=$(printf '%q' "$DOCKER_USERNAME_VAL") DOCKER_PASSWORD_VAL=$(printf '%q' "$DOCKER_PASSWORD_VAL") MONGODB_URL=$(printf '%q' "$MONGODB_URL_VAL") IMG_TAG_VAL='${{ needs.build.outputs.sha_short }}' bash -s" << 'EOF'
             set -euo pipefail
+            set +x
+            umask 077
+            mkdir -p ~/SETU_CRM
+            chmod 700 ~/SETU_CRM
             cd ~/SETU_CRM
-
-            find . -mindepth 1 ! -name docs ! -path './docs/*' ! -name deployment.tar.gz -exec rm -rf {} +
+            find . -mindepth 1 ! -name docs ! -path './docs/*' ! -name logs ! -path './logs/*' ! -name deployment.tar.gz -exec rm -rf {} +
             tar -xzf deployment.tar.gz
             rm -f deployment.tar.gz
             chmod 600 .env
+            mkdir -p logs
+
+            docker version
+            docker compose version
 
             printf '%s' "$DOCKER_PASSWORD_VAL" | docker login -u "$DOCKER_USERNAME_VAL" --password-stdin
             unset DOCKER_PASSWORD_VAL
@@ -215,7 +223,7 @@ jobs:
 
             sed "s|IMG_TAG|${IMG_TAG_VAL}|g" docker-compose.production.template.yml > docker-compose.production.yml
 
-            docker compose -f docker-compose.production.yml config > /dev/null
+            docker compose -f docker-compose.production.yml config -q
             docker compose -f docker-compose.production.yml pull
             docker logout
 
@@ -238,7 +246,7 @@ jobs:
               fi
 
               if [ "$i" -eq 12 ]; then
-                echo "Health check failed!"
+                echo "Health check failed! Inspect container logs directly on the VM via SSH."
                 docker compose -f docker-compose.production.yml ps
                 exit 1
               fi
@@ -314,6 +322,8 @@ jobs:
             "${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }}" \
             "DOCKER_USERNAME_VAL=$(printf '%q' "$DOCKER_USERNAME_VAL") DOCKER_PASSWORD_VAL=$(printf '%q' "$DOCKER_PASSWORD_VAL") MONGODB_URL=$(printf '%q' "$MONGODB_URL_VAL") FAILED_TAG='${{ needs.build.outputs.sha_short }}' bash -s" << 'EOF'
             set -euo pipefail
+            set +x
+            umask 077
             cd ~/SETU_CRM
 
             if [ -f docs/RELEASE_HISTORY.md ] && grep -qE "SUCCESS|ROLLBACK_SUCCESS" docs/RELEASE_HISTORY.md; then
