@@ -1,4 +1,4 @@
-import React, { createContext, useState, useContext, useEffect } from 'react';
+import { createContext, useState, useContext, useEffect } from 'react';
 import { authService } from '@/services/auth/authService';
 
 const AuthContext = createContext(null);
@@ -39,19 +39,17 @@ export const AuthProvider = ({ children }) => {
     setLoading(true);
     try {
       const result = await authService.signIn({ email, password });
-      
+
       const signedInUser = result?.user;
       const newSession = result?.session;
-      
+
       if (signedInUser && newSession?.access_token) {
         setUser(signedInUser);
         setSession(newSession);
         localStorage.setItem('token', newSession.access_token);
       }
-      
+
       return { user: signedInUser, session: newSession };
-    } catch (error) {
-      throw error;
     } finally {
       setLoading(false);
     }
@@ -67,23 +65,21 @@ export const AuthProvider = ({ children }) => {
         lastName,
         companyName
       });
-      
+
       // Automatically log in after signup
       if (data.user && data.session?.access_token) {
         setUser(data.user);
         setSession(data.session);
         localStorage.setItem('token', data.session.access_token);
       }
-      
+
       return data;
-    } catch (error) {
-      throw error;
     } finally {
       setLoading(false);
     }
   };
 
-  const loginWithOAuth = async (provider) => {
+  const loginWithOAuth = async () => {
     throw new Error('OAuth login is not available');
   };
 
@@ -94,37 +90,22 @@ export const AuthProvider = ({ children }) => {
       setUser(null);
       setSession(null);
       localStorage.removeItem('token');
-    } catch (error) {
-      throw error;
     } finally {
       setLoading(false);
     }
   };
 
   const resetPassword = async (email) => {
-    try {
-      await authService.resetPassword(email);
-    } catch (error) {
-      throw error;
-    }
+    await authService.resetPassword(email);
   };
 
   const updatePassword = async (newPassword) => {
-    try {
-      await authService.updatePassword(newPassword);
-    } catch (error) {
-      throw error;
-    }
+    await authService.updatePassword(newPassword);
   };
 
   const updateProfile = async (updates) => {
     if (!user) return;
-    try {
-      const updatedProfile = await authService.updateUserProfile(user.id, updates);
-      return updatedProfile;
-    } catch (error) {
-      throw error;
-    }
+    return authService.updateUserProfile(user.id, updates);
   };
 
   const value = {
@@ -149,6 +130,7 @@ export const AuthProvider = ({ children }) => {
   );
 };
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const useAuth = () => {
   const context = useContext(AuthContext);
   if (!context) {

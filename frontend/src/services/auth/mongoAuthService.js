@@ -1,4 +1,3 @@
-import apiClient from '../api/baseAPI';
 import authAPI from '../api/authAPI';
 
 // Updated auth service for MongoDB backend
@@ -70,7 +69,7 @@ export const authService = {
   },
 
   // Get user profile
-  async getUserProfile(userId) {
+  async getUserProfile() {
     try {
       const response = await authAPI.getCurrentUser();
       return response.data?.data?.user || null;
@@ -111,15 +110,15 @@ export const authService = {
   },
 
   // OAuth (not supported in MongoDB backend)
-  async signInWithOAuth(provider) {
+  async signInWithOAuth() {
     throw new Error('OAuth login not supported. Please use email/password login.');
   },
 
-  async resetPasswordForEmail(email) {
+  async resetPasswordForEmail() {
     throw new Error('Password reset not yet implemented');
   },
 
-  async updatePassword(password) {
+  async updatePassword() {
     throw new Error('Password update not yet implemented');
   },
 

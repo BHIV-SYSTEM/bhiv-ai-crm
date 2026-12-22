@@ -45,24 +45,7 @@ jobs:
           JWT_SECRET: ci-ephemeral-test-secret-key-not-for-prod
         run: |
           npm ci
-          node --test \
-            test/phase1Security.test.js \
-            test/phase5SecurityVerification.test.js \
-            test/tenantIsolation.test.js \
-            test/fieldAgentLifecycle.test.js \
-            test/fieldAgentReviewerAuth.test.js \
-            test/fieldAgentTaskService.test.js \
-            test/fieldAgentUploadRoute.test.js \
-            test/persistentFieldAgentTaskService.test.js \
-            test/proofStorageService.test.js \
-            test/arthaEventPublisher.test.js \
-            test/clientCustomizations.test.js \
-            test/financialBridge.test.js \
-            test/salesmanWorkflow.test.js \
-            test/testBucketIntegration.test.js \
-            test/testPhase2LifecycleHardening.test.js \
-            test/testProvenanceLocal.test.js \
-            test/testSetuInfrastructure.test.js
+          npm test
 
       - name: Backend dependency security audit
         working-directory: backend-nodejs
@@ -72,6 +55,7 @@ jobs:
         working-directory: frontend
         run: |
           npm ci
+          npm run lint
           npm run build
 
       - name: Frontend dependency security audit

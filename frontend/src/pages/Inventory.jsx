@@ -1,7 +1,14 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { 
-  ShoppingCart, AlertTriangle, TrendingUp, TrendingDown, 
-  Plus, Search, Filter, RefreshCw, Package
+import { useState, useEffect, useCallback } from 'react';
+import {
+  ShoppingCart,
+  AlertTriangle,
+  TrendingUp,
+  TrendingDown,
+  Plus,
+  Search,
+  Filter,
+  RefreshCw,
+  Package,
 } from 'lucide-react';
 import Card, { CardHeader, CardTitle, CardContent } from '../components/common/ui/Card';
 import MetricCard from '../components/common/charts/MetricCard';

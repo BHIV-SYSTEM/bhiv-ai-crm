@@ -5,6 +5,7 @@ export const Card = React.forwardRef(({
   className, 
   children,
   hover = false,
+  // eslint-disable-next-line no-unused-vars
   gradient = false,
   borderColor = null,
   variant = 'default',

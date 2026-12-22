@@ -1,7 +1,13 @@
 import React, { useState } from 'react';
-import { 
-  MapPin, Navigation, CheckCircle2, ShieldCheck, 
-  Search, RefreshCw, Crosshair, Layers, Info, ExternalLink 
+import {
+  MapPin,
+  Navigation,
+  ShieldCheck,
+  Search,
+  Crosshair,
+  Layers,
+  Info,
+  ExternalLink,
 } from 'lucide-react';
 import Card, { CardHeader, CardTitle, CardContent } from '../common/ui/Card';
 import Button from '../common/ui/Button';
@@ -78,7 +84,7 @@ export const StoreLocationMap = ({ onSelectStore }) => {
   const [userLocation, setUserLocation] = useState(null);
   const [isLocating, setIsLocating] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [isBackendConnected, setIsBackendConnected] = useState(false);
+  const [, setIsBackendConnected] = useState(false);
 
   React.useEffect(() => {
     const fetchBackendStores = async () => {

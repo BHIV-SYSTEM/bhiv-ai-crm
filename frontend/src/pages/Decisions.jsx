@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import {
   Brain,
@@ -6,7 +6,6 @@ import {
   TrendingUp,
   Target,
   Play,
-  Settings,
   Route,
   Package,
   BarChart3,

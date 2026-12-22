@@ -1,8 +1,15 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  Building2, CreditCard, DollarSign, Calendar, TrendingUp, 
-  CheckCircle, ShieldCheck, Camera, FileText, Download, 
-  Package, AlertTriangle, ArrowUpRight, ArrowDownRight, Printer, Database
+import { useState, useEffect } from 'react';
+import {
+  Building2,
+  DollarSign,
+  TrendingUp,
+  CheckCircle,
+  ShieldCheck,
+  Camera,
+  Package,
+  ArrowUpRight,
+  Printer,
+  Database,
 } from 'lucide-react';
 import Card, { CardHeader, CardTitle, CardContent } from '../common/ui/Card';
 import Button from '../common/ui/Button';
@@ -13,8 +20,8 @@ import { dashboardAPI } from '@/services/api/dashboardAPI';
 
 export const StoreAccountSummary = ({ storeData, ocrData }) => {
   const [liveDbAccounts, setLiveDbAccounts] = useState([]);
-  const [liveProducts, setLiveProducts] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [, setLiveProducts] = useState([]);
+  const [, setLoading] = useState(false);
 
   useEffect(() => {
     const fetchLiveData = async () => {

@@ -1,4 +1,3 @@
-import React from 'react';
 import { Activity } from 'lucide-react';
 import EmbeddedAppFrame from '../components/common/EmbeddedAppFrame';
 

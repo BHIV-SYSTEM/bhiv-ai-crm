@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import toast from 'react-hot-toast';
 import {
   Settings as SettingsIcon,
@@ -9,7 +9,6 @@ import {
   Database,
   Mail,
   ChevronDown,
-  UserCircle,
   Moon,
   Sun,
   Building2,

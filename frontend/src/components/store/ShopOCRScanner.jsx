@@ -1,7 +1,17 @@
-import React, { useState, useRef } from 'react';
-import { 
-  Camera, Upload, FileText, CheckCircle, RefreshCw, AlertCircle, 
-  Sparkles, Building, MapPin, Phone, Hash, DollarSign, Image as ImageIcon, Eye
+import { useState, useRef } from 'react';
+import {
+  Camera,
+  Upload,
+  CheckCircle,
+  RefreshCw,
+  AlertCircle,
+  Sparkles,
+  Building,
+  MapPin,
+  Phone,
+  Hash,
+  DollarSign,
+  Image as ImageIcon,
 } from 'lucide-react';
 import Card, { CardHeader, CardTitle, CardContent } from '../common/ui/Card';
 import Button from '../common/ui/Button';
@@ -64,10 +74,10 @@ const SAMPLE_PHOTOS = [
 
 export const ShopOCRScanner = ({ onStoreSaved }) => {
   const [selectedPhoto, setSelectedPhoto] = useState(SAMPLE_PHOTOS[0]);
-  const [customImage, setCustomImage] = useState(null);
+  const [, setCustomImage] = useState(null);
   const [isScanning, setIsScanning] = useState(false);
   const [ocrResult, setOcrResult] = useState(SAMPLE_PHOTOS[0].mockOCR);
-  const [scanHistory, setScanHistory] = useState([SAMPLE_PHOTOS[0].mockOCR]);
+  const [, setScanHistory] = useState([SAMPLE_PHOTOS[0].mockOCR]);
   const fileInputRef = useRef(null);
 
   const handleScanImage = (photoObj, isCustom = false) => {

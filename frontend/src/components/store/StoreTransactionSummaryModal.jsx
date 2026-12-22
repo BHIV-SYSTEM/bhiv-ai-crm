@@ -1,28 +1,18 @@
-import React, { useState, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import {
   X,
   FileText,
   Download,
-  Printer,
-  Calendar,
   CreditCard,
   Building2,
   CheckCircle2,
-  AlertTriangle,
-  ArrowUpRight,
-  ArrowDownRight,
-  Search,
-  DollarSign,
-  Tag,
   Receipt,
   ShieldCheck,
-  ExternalLink,
   Lock,
   ShieldAlert,
-  Clock
+  Clock,
 } from 'lucide-react';
 import Button from '../common/ui/Button';
-import Badge from '../common/ui/Badge';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../common/ui/Table';
 import { getStoreTransactionData, formatINR } from '@/utils/storeTransactionHelper';
 import toast from 'react-hot-toast';
@@ -36,7 +26,7 @@ export const StoreTransactionSummaryModal = ({
 }) => {
   const [activeTab, setActiveTab] = useState('vouchers'); // 'vouchers' | 'invoices' | 'account'
   const [voucherFilter, setVoucherFilter] = useState('ALL'); // 'ALL' | 'Sale' | 'Receipt'
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery] = useState('');
 
   const data = useMemo(() => {
     return getStoreTransactionData(storeContext);

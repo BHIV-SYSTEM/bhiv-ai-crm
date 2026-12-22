@@ -117,10 +117,9 @@ The live production SETU stack currently runs as two containers (`crm_backend` a
 
 ## Deliverable 8: Verification Evidence (Local Branch & Merged `main`)
 
-- **Backend Security & Regression Suite (`node --test` across 17 suites including `phase1Security.test.js`, `phase5SecurityVerification.test.js`, `tenantIsolation.test.js`, and CORS policy tests):** Executed cleanly with `node_modules` installed.
-  - *Note:* `backend-nodejs/test/mitraProductService.test.js` retains 4 pre-existing baseline failures (`TypeError: repositoryFactory is not a function`) from baseline `786c227`.
+- **Backend Security & Regression Suite (`npm test` across all 18 `test/*.test.js` suites including `phase1Security.test.js`, `phase5SecurityVerification.test.js`, `tenantIsolation.test.js`, `mitraProductService.test.js`, and CORS policy tests):** **118 passed, 0 failed**.
 - **Python Unit Tests (`pytest tests/unit -q`):** **20 passed, 0 failed**.
-- **Frontend Production Build (`npm run build`):** **Passed** (`vite build` succeeded; 0 backend secrets in `frontend/dist`).
+- **Frontend ESLint (`npm run lint`) & Production Build (`npm run build`):** **Passed** (`eslint` exited 0 with 0 errors and 0 warnings; `vite build` succeeded with 0 backend secrets in `frontend/dist`).
 - **YAML Schema Validation:** `docker-compose.yml`, `docker-compose.production.template.yml`, and `.github/workflows/deploy.yml` passed `yaml.safe_load`.
 - **Staging Sign-Off (`OPEN`):** Live staging deployment, live two-tenant MongoDB E2E run, proxy `/socket.io/` + loopback alignment, and staging rollback drill remain pending operator execution.
 
@@ -134,7 +133,7 @@ The live production SETU stack currently runs as two containers (`crm_backend` a
 | **R-02** | **CRITICAL** | **Historical Secrets Rotation**: Exposed credentials in prior Git history commits & `ai-crm/Yes` private key block must be rotated across MongoDB Atlas, SMTP, JWT, OpenAI, Slack, UniGuru, and SSH. | DevOps + Developer |
 | **R-03** | **HIGH** | **Unverified MongoDB Atlas Backups & IP Allowlist**: No local SETU DB backup exists; Atlas snapshots, restore test, and `0.0.0.0/0` restriction require verification. | DevOps / DBA |
 | **R-04** | **HIGH** | **CI Secrets, Staging E2E & Independent Review**: `VM_SSH_PRIVATE_KEY` / `VM_SSH_KNOWN_HOSTS` must be added to GitHub Secrets; live MongoDB two-tenant E2E and independent peer code review remain pending. | DevOps + Lead Reviewer |
-| **R-05** | **MEDIUM** | **Phase 4 KMS/CSFLE & Pre-existing Test/Lint Debt**: Live external KMS/CMEK + MongoDB CSFLE rollout, `mitraProductService.test.js` (4 baseline failures), and legacy frontend ESLint unused-import errors remain open. | SETU Developer |
+| **R-05** | **LOW** | **Phase 4 KMS/CSFLE Rollout (`OPEN-05` test/lint debt RESOLVED)**: Pre-existing `mitraProductService.test.js` failures (`118/118` pass) and frontend ESLint errors (`0 errors, 0 warnings`) are now resolved and gated in CI; only live external KMS/CMEK + MongoDB CSFLE rollout remains. | SETU Developer |
 
 ---
 

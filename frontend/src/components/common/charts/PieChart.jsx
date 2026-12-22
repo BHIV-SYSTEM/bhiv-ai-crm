@@ -1,4 +1,3 @@
-import React from 'react';
 import { PieChart as RechartsPieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import Card, { CardHeader, CardTitle, CardContent } from '../ui/Card';
 

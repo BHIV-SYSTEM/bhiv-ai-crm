@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
@@ -6,7 +6,6 @@ import {
   Moon,
   MapPin,
   ShieldCheck,
-  BellRing,
   FileText,
   IndianRupee,
   Sparkles,

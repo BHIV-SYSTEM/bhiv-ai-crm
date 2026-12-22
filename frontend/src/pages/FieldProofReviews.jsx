@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSearchParams, useLocation } from 'react-router-dom';
 import {
   CheckCircle,
@@ -10,29 +10,22 @@ import {
   AlertTriangle,
   User,
   Search,
-  Filter,
   RefreshCw,
-  Eye,
   FileText,
   Calendar,
   Sparkles,
-  ArrowRight,
   ChevronRight,
-  ExternalLink,
-  MessageSquare,
   Check,
   X,
   Receipt,
-  Download,
   PlusCircle,
   Maximize2,
   ZoomIn,
-  Terminal
+  Terminal,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import Card, { CardHeader, CardTitle, CardContent } from '../components/common/ui/Card';
 import Button from '../components/common/ui/Button';
-import Badge from '../components/common/ui/Badge';
 import { LoadingSpinner } from '../components/common/ui/Spinner';
 import { fieldReviewAPI } from '../services/api/fieldReviewAPI';
 import { formatRelativeTime, formatDateTime } from '@/utils/dateUtils';

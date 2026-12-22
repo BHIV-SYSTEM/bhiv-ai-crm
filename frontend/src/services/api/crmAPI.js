@@ -58,8 +58,8 @@ export const crmAPI = {
   // Activities (mapped to inventory logs and recent activity)
   getActivities: (params) => apiClient.get('/api/dashboard/recent-activity', { params }),
   getActivity: (id) => apiClient.get(`/api/inventory/logs/${id}`),
-  createActivity: (data) => Promise.resolve({ data: { success: true, message: 'Activity logged' } }),
-  updateActivity: (id, data) => Promise.resolve({ data: { success: true, message: 'Activity updated' } }),
+  createActivity: () => Promise.resolve({ data: { success: true, message: 'Activity logged' } }),
+  updateActivity: () => Promise.resolve({ data: { success: true, message: 'Activity updated' } }),
   
   // Tasks (mapped to restock requests)
   getTasks: (params) => apiClient.get('/api/restock', { params }),

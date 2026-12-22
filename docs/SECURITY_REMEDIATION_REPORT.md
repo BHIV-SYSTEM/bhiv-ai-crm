@@ -9,7 +9,7 @@
 
 ## 1. Executive Summary & Production Readiness Recommendation
 
-**Recommendation:** **NO-GO FOR PRODUCTION DEPLOYMENT** until all `OPEN` items in Section 9 (specifically: rotating historical credentials exposed in Git history, configuring GitHub `VM_SSH_PRIVATE_KEY` / `VM_SSH_KNOWN_HOSTS` secrets, completing independent human code review, opening and merging a reviewed PR, and resolving pre-existing `mitraProductService.test.js` failures and frontend ESLint errors) are completed and signed off.
+**Recommendation:** **NO-GO FOR PRODUCTION DEPLOYMENT** until all `OPEN` items in Section 8 (specifically: rotating historical credentials exposed in Git history, configuring GitHub `VM_SSH_PRIVATE_KEY` / `VM_SSH_KNOWN_HOSTS` secrets, completing independent human code review, opening and merging a reviewed PR, and running live-MongoDB staging E2E) are completed and signed off.
 
 All P0 authentication, authorization, IDOR, and multi-tenant isolation code vulnerabilities identified across Phases 1–2, plus CI/CD, Docker, secret-hygiene, log-redaction, and envelope-crypto groundwork across Phases 3–5, have been remediated and verified in automated tests on branch `security/multi-tenant-remediation`.
 
@@ -55,12 +55,12 @@ All P0 authentication, authorization, IDOR, and multi-tenant isolation code vuln
 
 ## 4. Test & Verification Summary
 
-- **Phase 1, 3 & Phase 5 Security Verification (`node --test`):**
-  - `test/phase1Security.test.js` + `test/phase5SecurityVerification.test.js` + `test/tenantIsolation.test.js` + 14 other backend Node test suites (including CORS policy allowlist verification): **113 passed, 0 failed** (using stubbed Mongoose models/in-process Express/Supertest).
-  - *Scope note:* `test/mitraProductService.test.js` has **4 pre-existing baseline failures** (`TypeError: repositoryFactory is not a function`) present at baseline commit `786c2272c88ffc16b29c8433e8bfdc183fea195b` and intentionally tracked in Open Issues rather than altering `mitraProductService.test.js`. Full live-MongoDB E2E against two real database tenants remains to be executed in staging/CI with MongoDB running.
+- **Phase 1, 3 & Phase 5 Security & Regression Verification (`npm test`):**
+  - Full backend Node test suite (`node --test test/*.test.js`, 18 suites including `phase1Security.test.js`, `phase5SecurityVerification.test.js`, `tenantIsolation.test.js`, `mitraProductService.test.js`, and CORS policy tests): **118 passed, 0 failed** (using stubbed Mongoose models/in-process Express/Supertest).
+  - *Scope note:* `mitraProductService.js` was updated so `executeMitraProduct` supports both repository factory functions and direct repository objects (`repositoryFactory`), resolving all 4 baseline failures from commit `786c2272c88ffc16b29c8433e8bfdc183fea195b`. Full live-MongoDB E2E against two real database tenants remains to be executed in staging/CI with MongoDB running.
 - **Python Unit Tests (`pytest tests/unit -q`):** **20 passed, 0 failed**.
 - **Frontend Production Build (`npm run build`):** **Succeeded** (Vite production bundle verified).
-- **Frontend ESLint (`npm run lint`):** Fails (`exit 1`) on pre-existing unused `React` / helper imports across existing pages; newly added `AuthImage.jsx` has zero lint errors.
+- **Frontend ESLint (`npm run lint`):** **Passed (0 errors, 0 warnings)** (`eslint . --ext js,jsx --report-unused-disable-directives --max-warnings 0`).
 
 ---
 
@@ -112,7 +112,7 @@ Standard MongoDB Atlas/disk encryption at rest protects **only against physical 
 | OPEN-02 | CI/CD Secrets | `.github/workflows/deploy.yml` expects `VM_SSH_PRIVATE_KEY` and `VM_SSH_KNOWN_HOSTS` | Provision restricted deploy SSH key and pinned host key in GitHub Environment `production` |
 | OPEN-03 | Phase 4 KMS/CSFLE | External KMS/CMEK integration, MongoDB CSFLE/Queryable Encryption, and encrypted proof-at-rest migration not yet wired to live KMS | Implement KMS provider adapter over `tenantEnvelopeCrypto.js` and migrate existing records |
 | OPEN-04 | Break-Glass IAM | Time-limited audited emergency access workflow & Atlas RBAC separation | Configure Cloud/Atlas IAM policies & SIEM alerting |
-| OPEN-05 | Pre-existing Tests | `backend-nodejs/test/mitraProductService.test.js` has 4 baseline failures; `frontend` ESLint has pre-existing unused-var errors | Triage `mitraProductService.test.js` (`repositoryFactory`) and clean legacy lint warnings |
+| OPEN-05 | Pre-existing Tests & Lint | **RESOLVED** — Fixed `mitraProductService.js` (`118/118` bare `npm test` pass) and cleaned all pre-existing frontend ESLint errors/warnings (`0 errors, 0 warnings`); gated in CI | Keep `npm test` + `npm run lint` mandatory in `.github/workflows/deploy.yml` |
 | OPEN-06 | Live DB E2E & PR | Two-tenant live MongoDB E2E run, Socket.IO live server test, and independent peer code review | Run live staging verification against MongoDB, open PR, complete independent security review |
 
 ---

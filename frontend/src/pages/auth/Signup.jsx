@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, Mail, Lock, User, Building, Loader2, AlertCircle, CheckCircle } from 'lucide-react';
 import AuthLayout from '../../components/auth/AuthLayout';
@@ -125,7 +125,7 @@ const Signup = () => {
               Check Your Email!
             </h3>
             <p className="text-muted-foreground">
-              We've sent a verification link to <strong>{formData.email}</strong>
+              We&apos;ve sent a verification link to <strong>{formData.email}</strong>
             </p>
             <p className="text-sm text-muted-foreground mt-4">
               Please verify your email address to activate your account.

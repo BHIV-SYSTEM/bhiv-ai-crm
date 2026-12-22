@@ -1,7 +1,13 @@
-import React, { useState } from 'react';
-import { 
-  Brain, Search, MessageSquare, Sparkles, Loader2, 
-  AlertCircle, CheckCircle, RefreshCw, Lightbulb
+import { useState } from 'react';
+import {
+  Brain,
+  Search,
+  MessageSquare,
+  Loader2,
+  AlertCircle,
+  CheckCircle,
+  RefreshCw,
+  Lightbulb,
 } from 'lucide-react';
 import Card, { CardHeader, CardTitle, CardContent } from '../components/common/ui/Card';
 import Button from '../components/common/ui/Button';

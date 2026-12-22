@@ -1,8 +1,19 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { 
-  UsersRound, Activity, Clock, TrendingUp, Award, 
-  Calendar, CheckCircle, XCircle, AlertTriangle, RefreshCw,
-  Eye, EyeOff, Shield, BarChart3, LogIn, LogOut, Save, Monitor
+import { useState, useEffect, useCallback } from 'react';
+import {
+  UsersRound,
+  Activity,
+  Clock,
+  TrendingUp,
+  Award,
+  CheckCircle,
+  AlertTriangle,
+  RefreshCw,
+  Shield,
+  BarChart3,
+  LogIn,
+  LogOut,
+  Save,
+  Monitor,
 } from 'lucide-react';
 import Card, { CardHeader, CardTitle, CardContent } from '../components/common/ui/Card';
 import MetricCard from '../components/common/charts/MetricCard';
@@ -12,10 +23,9 @@ import Badge from '../components/common/ui/Badge';
 import Alert from '../components/common/ui/Alert';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../components/common/ui/Table';
 import { LoadingSpinner } from '../components/common/ui/Spinner';
-import { Modal, ModalFooter } from '../components/common/ui/Modal';
 import { employeeAPI } from '../services/api/employeeAPI';
 import { userAPI } from '../services/api/userAPI';
-import { formatDate, formatRelativeTime } from '@/utils/dateUtils';
+import { formatDate } from '@/utils/dateUtils';
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import axios from 'axios';
 
@@ -46,24 +56,6 @@ export const Infiverse = () => {
   // Workflow API base URL from environment or default
   const WORKFLOW_API_URL = import.meta.env.VITE_WORKFLOW_API_URL || 'https://blackholeworkflow.onrender.com/api';
   const WORKFLOW_FRONTEND_URL = import.meta.env.VITE_WORKFLOW_FRONTEND_URL || 'http://localhost:5173';
-
-  // Fetch current user
-  const fetchCurrentUser = useCallback(async () => {
-    try {
-      const response = await userAPI.getCurrentUser();
-      const user = response.data;
-      setCurrentUser(user);
-      
-      // Use user ID as employee ID
-      if (user.user_id || user.id) {
-        const employeeId = user.user_id || user.id;
-        await fetchEmployeeData(employeeId);
-      }
-    } catch (err) {
-      console.warn('Failed to fetch current user:', err);
-      setError('Failed to load user information');
-    }
-  }, []);
 
   // Fetch employee data
   const fetchEmployeeData = useCallback(async (employeeId) => {
@@ -96,7 +88,7 @@ export const Infiverse = () => {
 
       // Fetch privacy settings
       try {
-        const privacyResponse = await employeeAPI.updateEmployeePrivacy(employeeId, {});
+        await employeeAPI.updateEmployeePrivacy(employeeId, {});
         // This is a PUT endpoint, so we'll just set defaults
       } catch (err) {
         console.warn('Failed to fetch privacy settings:', err);
@@ -109,6 +101,24 @@ export const Infiverse = () => {
       setLoading(false);
     }
   }, []);
+
+  // Fetch current user
+  const fetchCurrentUser = useCallback(async () => {
+    try {
+      const response = await userAPI.getCurrentUser();
+      const user = response.data;
+      setCurrentUser(user);
+      
+      // Use user ID as employee ID
+      if (user.user_id || user.id) {
+        const employeeId = user.user_id || user.id;
+        await fetchEmployeeData(employeeId);
+      }
+    } catch (err) {
+      console.warn('Failed to fetch current user:', err);
+      setError('Failed to load user information');
+    }
+  }, [fetchEmployeeData]);
 
   // Fetch workflow admin dashboard data
   const fetchWorkflowDashboard = useCallback(async () => {
@@ -595,7 +605,10 @@ export const Infiverse = () => {
                 size="sm"
                 onClick={() => {
                   const iframe = document.getElementById('workflow-iframe');
-                  if (iframe) iframe.src = iframe.src;
+                  if (iframe) {
+                    const currentSrc = iframe.getAttribute('src');
+                    if (currentSrc) iframe.setAttribute('src', currentSrc);
+                  }
                 }}
               >
                 <RefreshCw className="h-4 w-4 mr-1" />

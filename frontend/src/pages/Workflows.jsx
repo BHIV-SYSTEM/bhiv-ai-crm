@@ -1,7 +1,15 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { 
-  Workflow, Play, Pause, Plus, Settings, CheckCircle, 
-  Clock, AlertCircle, Zap, TrendingUp, RefreshCw
+import { useState, useEffect, useCallback } from 'react';
+import {
+  Workflow,
+  Play,
+  Pause,
+  Plus,
+  Settings,
+  CheckCircle,
+  AlertCircle,
+  Zap,
+  TrendingUp,
+  RefreshCw,
 } from 'lucide-react';
 import Card, { CardHeader, CardTitle, CardContent } from '../components/common/ui/Card';
 import MetricCard from '../components/common/charts/MetricCard';
@@ -10,7 +18,7 @@ import Badge from '../components/common/ui/Badge';
 import Alert from '../components/common/ui/Alert';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '../components/common/ui/Table';
 import { LoadingSpinner } from '../components/common/ui/Spinner';
-import { formatDate, formatRelativeTime } from '@/utils/dateUtils';
+import { formatRelativeTime } from '@/utils/dateUtils';
 import { logisticsAPI } from '../services/api/logisticsAPI';
 
 export const Workflows = () => {

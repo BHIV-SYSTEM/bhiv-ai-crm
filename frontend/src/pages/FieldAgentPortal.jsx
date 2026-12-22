@@ -1,12 +1,37 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  MapPin, Navigation, Camera, CheckCircle2, AlertCircle, ShieldAlert,
-  Clock, ArrowRight, ArrowLeft, ShieldCheck, RefreshCw, Upload, Eye, Check,
-  X, AlertTriangle, ChevronRight, Compass, LocateFixed, Sparkles,
-  Layers, Power, UserCheck, PackageCheck, Send, Phone, ExternalLink,
-  Smartphone, Maximize2, Minimize2, CheckSquare, Square, LogOut, ChevronDown, ChevronUp,
-  Receipt, FileText, Lock, Unlock, PlusCircle
+  MapPin,
+  Navigation,
+  Camera,
+  CheckCircle2,
+  AlertCircle,
+  ShieldAlert,
+  Clock,
+  ArrowLeft,
+  ShieldCheck,
+  RefreshCw,
+  Upload,
+  Check,
+  X,
+  Compass,
+  LocateFixed,
+  Sparkles,
+  Power,
+  PackageCheck,
+  Send,
+  Phone,
+  ExternalLink,
+  Smartphone,
+  CheckSquare,
+  Square,
+  LogOut,
+  ChevronDown,
+  ChevronUp,
+  Receipt,
+  FileText,
+  Lock,
+  PlusCircle,
 } from 'lucide-react';
 import { MapContainer, TileLayer, Marker, Popup, Circle, useMap } from 'react-leaflet';
 import L from 'leaflet';
@@ -16,7 +41,6 @@ import toast from 'react-hot-toast';
 import Card, { CardHeader, CardTitle, CardContent } from '../components/common/ui/Card';
 import Button from '../components/common/ui/Button';
 import Badge from '../components/common/ui/Badge';
-import { LoadingSpinner } from '../components/common/ui/Spinner';
 import { useAuth } from '../context/MongoAuthContext';
 import { fieldAgentAPI } from '../services/api/fieldAgentAPI';
 import { StoreTransactionSummaryModal } from '../components/store/StoreTransactionSummaryModal';
@@ -247,6 +271,7 @@ export const FieldAgentPortal = () => {
       window.removeEventListener('storage', handleSync);
       clearInterval(pollInterval);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Live GPS watcher
