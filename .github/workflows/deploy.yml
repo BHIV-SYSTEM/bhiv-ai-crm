@@ -5,6 +5,9 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   validate:
     name: Validate production deployment
@@ -12,6 +15,23 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Run backend-nodejs security & unit tests
+        working-directory: backend-nodejs
+        run: |
+          npm ci
+          node --test test/clientCustomizations.test.js test/salesmanWorkflow.test.js test/tenantIsolation.test.js
+
+      - name: Validate frontend production build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
 
       - name: Set GitHub SHA
         run: echo "short_sha=${GITHUB_SHA::7}" >> $GITHUB_ENV
@@ -70,16 +90,19 @@ jobs:
 
       - name: Build and push frontend image
         run: |
-          # Write frontend env secrets for the Vite build
+          # Write frontend env config for the Vite build with restricted permissions
+          umask 077
           cat <<'EOF' > frontend/.env.production
           ${{ secrets.FRONTEND_ENV_FILE }}
           EOF
-          
+
           # Build frontend image, letting Vite read .env.production
           docker buildx build --push \
             --tag bhiv/crm-frontend:${{ steps.vars.outputs.sha_short }} \
             --tag bhiv/crm-frontend:latest \
             -f frontend/Dockerfile frontend
+
+          rm -f frontend/.env.production
 
   deploy:
     name: Deploy to remote production VM via SSH
@@ -93,14 +116,18 @@ jobs:
 
       - name: Create .env file from secrets
         run: |
-          # Write all custom application configs, excluding the dynamic database URI for VM security isolation
+          # Write all custom application configs with owner-only permissions
+          umask 077
           cat <<'EOF' > .env
           ${{ secrets.CRM_ENV_FILE }}
           EOF
+          chmod 600 .env
 
       - name: Tar deployment files
         run: |
+          umask 077
           tar -czf deployment.tar.gz docker-compose.production.template.yml .env
+          chmod 600 deployment.tar.gz
 
       - name: Install sshpass
         run: |
@@ -118,14 +145,20 @@ jobs:
         run: |
           sshpass -p "${{ secrets.VM_PASSWORD }}" ssh -p ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=no ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }} "bash -s" << 'EOF'
             set -euo pipefail
+            set +x
+            umask 077
+            mkdir -p ~/SETU_CRM
+            chmod 700 ~/SETU_CRM
             cd ~/SETU_CRM
             
             # Clean directory first, keeping docs folder (Release History) and the tarball we just copied
-            find . -mindepth 1 ! -name docs ! -path './docs/*' ! -name deployment.tar.gz -exec rm -rf {} +
+            find . -mindepth 1 ! -name docs ! -path './docs/*' ! -name logs ! -path './logs/*' ! -name deployment.tar.gz -exec rm -rf {} +
             
             # Extract deployment archive and clean up tarball
             tar -xzf deployment.tar.gz
             rm -f deployment.tar.gz
+            chmod 600 .env
+            mkdir -p logs
             
             # Confirm Docker availability
             docker version
@@ -146,8 +179,8 @@ jobs:
             # Dynamic secure inject: MongoDB Atlas URL is exported to shell only, never written to VM files
             export MONGODB_URL='${{ secrets.MONGODB_URI }}'
 
-            # Validate compose configuration
-            docker compose -f docker-compose.production.yml config
+            # Validate compose configuration cleanly without printing expanded secrets
+            docker compose -f docker-compose.production.yml config -q
             
             # Pull production images
             docker compose -f docker-compose.production.yml pull
@@ -183,9 +216,8 @@ jobs:
               fi
               
               if [ "$i" -eq 12 ]; then
-                echo "Health check failed!"
+                echo "Health check failed! Inspect container logs directly on the VM via SSH."
                 docker compose -f docker-compose.production.yml ps
-                docker compose -f docker-compose.production.yml logs --tail=50
                 exit 1
               fi
               
@@ -242,6 +274,8 @@ jobs:
         run: |
           sshpass -p "${{ secrets.VM_PASSWORD }}" ssh -p ${{ secrets.VM_PORT }} -o StrictHostKeyChecking=no ${{ secrets.VM_USERNAME }}@${{ secrets.VM_IP }} "bash -s" << 'EOF'
             set -euo pipefail
+            set +x
+            umask 077
             cd ~/SETU_CRM
             
             # Robust parsing of Release History to extract the last healthy 7-character Git SHA

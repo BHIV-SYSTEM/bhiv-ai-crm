@@ -3,6 +3,9 @@ npm-debug.log
 dist
 .git
 .gitignore
+.env
+.env.local
+.env.*.local
 README.md
 Dockerfile
 .dockerignore

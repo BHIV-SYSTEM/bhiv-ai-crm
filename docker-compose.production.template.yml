@@ -4,6 +4,7 @@ services:
     container_name: crm_backend
     restart: unless-stopped
     ports:
+      # Exposed for upstream TLS reverse proxy (setu.blackholeinfiverse.com); restrict port 8014 at VM firewall to proxy IP only
       - "8014:8000"
     env_file:
       - .env
@@ -13,6 +14,15 @@ services:
       - ./logs:/app/logs
     networks:
       - crm_network
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 15s
@@ -25,9 +35,24 @@ services:
     container_name: crm_frontend
     restart: unless-stopped
     ports:
+      # Exposed for upstream TLS reverse proxy (setu.blackholeinfiverse.com); restrict port 5177 at VM firewall to proxy IP only
       - "5177:80"
     networks:
       - crm_network
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+      - NET_BIND_SERVICE
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     depends_on:
       backend:
         condition: service_healthy
