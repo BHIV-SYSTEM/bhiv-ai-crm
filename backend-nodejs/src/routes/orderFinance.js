@@ -1,17 +1,24 @@
 import { Router } from 'express';
+import mongoose from 'mongoose';
 import { protect } from '../middleware/auth.js';
 import Order from '../models/Order.js';
 import ArthaEventLog from '../models/ArthaEventLog.js';
 import { callArtha } from '../services/arthaBridge.service.js';
-import { isBuyerRole } from '../config/constants.js';
+import { isBuyerRole, USER_ROLES } from '../config/constants.js';
+import { tenantFilter, canAccessTenantDoc } from '../utils/tenantScope.js';
 
 const router = Router();
 router.use(protect);
 
 router.get('/:orderId', async (req, res) => {
   try {
-    const order = await Order.findById(req.params.orderId);
-    if (!order) {
+    if (!mongoose.isValidObjectId(req.params.orderId)) {
+      return res.status(400).json({ success: false, message: 'Invalid order ID' });
+    }
+
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
+    const order = await Order.findOne({ _id: req.params.orderId, ...tFilter });
+    if (!order || !canAccessTenantDoc(req, order)) {
       return res.status(404).json({ success: false, message: 'Order not found' });
     }
 
@@ -21,13 +28,24 @@ router.get('/:orderId', async (req, res) => {
       return res.status(403).json({ success: false, message: 'Forbidden' });
     }
 
+    if (req.user?.role === USER_ROLES.SELLER) {
+      const assignedSeller = order.assignedSeller?._id || order.assignedSeller;
+      if (!assignedSeller || String(assignedSeller) !== String(req.user._id)) {
+        return res.status(403).json({ success: false, message: 'Forbidden' });
+      }
+    }
+
+    const eventTenantId = order.tenant_id;
+
     let confirmed = await ArthaEventLog.findOne({
       orderId: order._id,
+      tenantId: eventTenantId,
       eventType: 'order.confirmed',
     }).sort({ createdAt: -1 });
 
     if (!confirmed && order.orderNumber) {
       confirmed = await ArthaEventLog.findOne({
+        tenantId: eventTenantId,
         eventType: 'order.confirmed',
         idempotencyKey: order.orderNumber,
       }).sort({ createdAt: -1 });
@@ -35,6 +53,7 @@ router.get('/:orderId', async (req, res) => {
 
     const cancelled = await ArthaEventLog.findOne({
       orderId: order._id,
+      tenantId: eventTenantId,
       eventType: 'order.cancelled',
     }).sort({ createdAt: -1 });
 
@@ -55,7 +74,7 @@ router.get('/:orderId', async (req, res) => {
     if (finance?.invoiceId) {
       const live = await callArtha({
         path: `/invoices/${finance.invoiceId}`,
-        tenantId: req.user?.tenant_id,
+        tenantId: eventTenantId,
       });
       if (live.ok && live.body?.data) {
         const invoice = live.body.data;

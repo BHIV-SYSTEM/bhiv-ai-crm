@@ -33,7 +33,16 @@ export const REPORT_TYPES = Object.freeze({
 });
 
 export function getArthaBaseUrl() {
-  return (process.env.ARTHA_API_URL || DEFAULT_ARTHA_URL).replace(/\/$/, '');
+  const url = (process.env.ARTHA_API_URL || DEFAULT_ARTHA_URL).replace(/\/$/, '');
+  if (
+    process.env.NODE_ENV === 'production' &&
+    !/^https:\/\//i.test(url)
+  ) {
+    const err = new Error('ARTHA_API_URL must use HTTPS in production');
+    err.code = 'bridge_insecure_transport';
+    throw err;
+  }
+  return url;
 }
 
 export function getArthaTimeoutMs() {
@@ -229,7 +238,12 @@ export async function callArtha({
   contentType = 'application/json',
   timeoutMs,
 }) {
-  const baseUrl = getArthaBaseUrl();
+  let baseUrl;
+  try {
+    baseUrl = getArthaBaseUrl();
+  } catch (err) {
+    return failure('not_configured', 503, err.message, { traceId });
+  }
   const entry = getClientBridge(tenantId);
   if (!entry) {
     return failure(
@@ -291,7 +305,12 @@ export async function callArtha({
 
 /** Binary passthrough for files (e.g. invoice PDF). */
 export async function callArthaRaw({ path, query, tenantId, traceId = newTraceId(), timeoutMs }) {
-  const baseUrl = getArthaBaseUrl();
+  let baseUrl;
+  try {
+    baseUrl = getArthaBaseUrl();
+  } catch (err) {
+    return failure('not_configured', 503, err.message, { traceId });
+  }
   const entry = getClientBridge(tenantId);
   if (!entry) {
     return failure('not_provisioned', 403, 'This client workspace is not provisioned for financial data access yet', {
@@ -348,7 +367,12 @@ export async function callArthaRaw({ path, query, tenantId, traceId = newTraceId
 
 /** Multipart passthrough for document/statement ingestion. */
 export async function callArthaMultipart({ path, field, buffer, filename, mimetype, fields = {}, tenantId, traceId = newTraceId() }) {
-  const baseUrl = getArthaBaseUrl();
+  let baseUrl;
+  try {
+    baseUrl = getArthaBaseUrl();
+  } catch (err) {
+    return failure('not_configured', 503, err.message, { traceId });
+  }
   const entry = getClientBridge(tenantId);
   if (!entry) {
     return failure('not_provisioned', 403, 'This client workspace is not provisioned for document upload yet', {

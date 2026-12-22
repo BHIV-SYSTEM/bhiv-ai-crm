@@ -214,14 +214,15 @@ export async function notifyAdminsAndManagers({
 }) {
   try {
     if (mongoose.connection.readyState !== 1) return;
+    if (!tenantId || typeof tenantId !== 'string' || !tenantId.trim()) {
+      return;
+    }
 
     const userFilter = {
       role: { $in: [USER_ROLES.ADMIN, USER_ROLES.MANAGER] },
       isActive: true,
+      tenant_id: tenantId.trim(),
     };
-    if (tenantId) {
-      userFilter.tenant_id = tenantId;
-    }
 
     const staffUsers = await User.find(userFilter)
       .select('_id')

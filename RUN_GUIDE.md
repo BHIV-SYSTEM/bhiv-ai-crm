@@ -23,10 +23,10 @@ PORT=8000
 NODE_ENV=production
 
 # MongoDB Connection String (Atlas Cluster)
-MONGODB_URL="mongodb+srv://blackholeinfiverse51:Blackhole051@cluster0.7c16heb.mongodb.net/ai_crm_logistics?retryWrites=true&w=majority&appName=Cluster0"
+MONGODB_URL="mongodb+srv://<DB_USER>:<DB_PASSWORD>@<CLUSTER_HOST>/<DB_NAME>?retryWrites=true&w=majority"
 
 # Security & Authentication
-JWT_SECRET=ai-crm-logistics-super-secret-jwt-key-2026-change-in-production
+JWT_SECRET=your_jwt_secret_here
 JWT_EXPIRES_IN=7d
 
 # Admin Default Credentials
@@ -49,13 +49,13 @@ SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_SECURE=false
 SMTP_USER=blackholeinfiverse51@gmail.com
-SMTP_PASSWORD=kzqwqzuevmcvzhgu
+SMTP_PASSWORD=your_smtp_app_password_here
 SMTP_FROM_EMAIL=blackholeinfiverse51@gmail.com
 SMTP_FROM_NAME="AI CRM Logistics"
 
 # UniGuru AI Service Configuration
 UNIGURU_SERVICE_URL=http://163.128.209.18:8007
-UNIGURU_API_TOKEN=your-uniguru-api-token
+UNIGURU_API_TOKEN=your_uniguru_api_token_here
 UNIGURU_CALLER_NAME=bhiv-setu
 ```
 

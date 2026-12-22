@@ -1,7 +1,8 @@
 import { HTTP_STATUS } from '../config/constants.js';
+import { safeErrorSummary } from '../utils/logRedactor.js';
 
 const errorHandler = (err, req, res, next) => {
-  console.error('Error:', err);
+  console.error('Error:', JSON.stringify(safeErrorSummary(err)));
 
   // Mongoose validation error
   if (err.name === 'ValidationError') {

@@ -77,6 +77,16 @@ export const fieldAgentAuth = async (req, res, next) => {
       });
     }
 
+    if (
+      user.role !== 'super_admin' &&
+      (typeof user.tenant_id !== 'string' || !user.tenant_id.trim())
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: 'A valid tenant assignment is required.',
+      });
+    }
+
     // Identity comes from the verified token and database, never the request body.
     req.user = user;
     next();

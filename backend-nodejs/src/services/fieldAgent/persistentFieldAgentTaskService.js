@@ -104,9 +104,6 @@ function adminTaskScope(tenantId, role) {
   if (role === 'super_admin') {
     return tenantId && tenantId !== 'platform_superadmin' ? { tenantId } : {};
   }
-  if (tenantId === 'tenant_sampada_001') {
-    return { $or: [{ tenantId }, { tenantId: 'tenant_bright_connection' }] };
-  }
   return { tenantId };
 }
 

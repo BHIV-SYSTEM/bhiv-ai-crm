@@ -198,7 +198,7 @@ Services:
 ### **Environment Variables:**
 ```bash
 # Security
-JWT_SECRET_KEY=production-secret-key
+JWT_SECRET_KEY=your_jwt_secret_key_here
 ENVIRONMENT=production
 DEBUG=false
 

@@ -55,7 +55,7 @@ DASHBOARD_PORT=8501
 
 # Security
 SECRET_KEY=your-secret-key-here
-JWT_SECRET=your-jwt-secret-here
+JWT_SECRET=your_jwt_secret_here
 
 # Infiverse Integration
 INFIVERSE_BASE_URL=http://localhost:5000  # Complete-Infiverse server URL
@@ -353,7 +353,7 @@ DATABASE_URL=postgresql://user:pass@host:5432/db  # Use Vercel Postgres or exter
 OPENAI_API_KEY=sk-...
 INFIVERSE_BASE_URL=https://your-infiverse-app.vercel.app
 SECRET_KEY=your-secret-key
-JWT_SECRET=your-jwt-secret
+JWT_SECRET=your_jwt_secret_here
 API_HOST=0.0.0.0
 API_PORT=8000
 
@@ -403,13 +403,13 @@ DASHBOARD_PORT=8501
 
 # Security
 SECRET_KEY=your-secret-key-here
-JWT_SECRET=your-jwt-secret-here
+JWT_SECRET=your_jwt_secret_here
 
 # Email Notifications
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_USER=your-email@gmail.com
-SMTP_PASSWORD=your-app-password
+SMTP_PASSWORD=your_smtp_app_password_here
 ALERT_RECIPIENTS=admin@company.com
 
 # Feature Flags

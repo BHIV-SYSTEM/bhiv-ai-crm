@@ -45,7 +45,7 @@ services:
       - "8000:8000"
     environment:
       - ENVIRONMENT=production
-      - JWT_SECRET_KEY=ai-agent-logistics-production-secret-2025
+      - JWT_SECRET_KEY=your_jwt_secret_key_here
       - DATABASE_URL=sqlite:///data/logistics_agent.db
       - LOG_LEVEL=INFO
     volumes:
@@ -177,7 +177,7 @@ services:
     ports:
       - "3000:3000"
     environment:
-      - GF_SECURITY_ADMIN_PASSWORD=admin123
+      - GF_SECURITY_ADMIN_PASSWORD=your_grafana_admin_password_here
       - GF_USERS_ALLOW_SIGN_UP=false
     volumes:
       - grafana_data:/var/lib/grafana

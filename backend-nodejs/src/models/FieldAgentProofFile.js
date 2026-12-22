@@ -9,6 +9,17 @@ const fieldAgentProofFileSchema = new mongoose.Schema(
       index: true,
       trim: true,
     },
+    tenantId: {
+      type: String,
+      default: null,
+      index: true,
+      trim: true,
+    },
+    uploadedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
     mimeType: {
       type: String,
       required: true,

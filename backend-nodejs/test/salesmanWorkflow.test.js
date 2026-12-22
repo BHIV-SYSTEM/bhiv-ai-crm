@@ -10,6 +10,7 @@ import {
   getPdfShopsList,
   findPdfShopById,
 } from '../src/services/salesmanService.js';
+import { DEFAULT_TENANT_ID } from '../src/config/constants.js';
 import { ensureVapidKeys } from '../src/services/pushNotificationService.js';
 import salesmanRoutes from '../src/routes/salesman.js';
 import adminSalesmanRoutes from '../src/routes/adminSalesman.js';
@@ -76,7 +77,7 @@ test('rejects invalid accuracy or coordinates for salesman check-in', () => {
 });
 
 test('loads shops from active PDF receivables ledger with 500m geofence', async () => {
-  const { shops } = await getPdfShopsList();
+  const { shops } = await getPdfShopsList(DEFAULT_TENANT_ID);
   assert.ok(Array.isArray(shops));
   assert.ok(shops.length > 0, 'Expected at least one shop from PDF ledger');
 
@@ -87,7 +88,7 @@ test('loads shops from active PDF receivables ledger with 500m geofence', async 
   assert.ok(Number.isFinite(first.geofence.lat));
   assert.ok(Number.isFinite(first.geofence.lng));
 
-  const found = await findPdfShopById(first.id);
+  const found = await findPdfShopById(first.id, DEFAULT_TENANT_ID);
   assert.equal(found?.id, first.id);
 });
 

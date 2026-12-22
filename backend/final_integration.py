@@ -103,7 +103,7 @@ ENVIRONMENT=production
 DEBUG=false
 
 # Security
-JWT_SECRET_KEY=your-production-secret-key-here
+JWT_SECRET_KEY=your_jwt_secret_key_here
 ACCESS_TOKEN_EXPIRE_MINUTES=15
 REFRESH_TOKEN_EXPIRE_DAYS=7
 
@@ -134,7 +134,7 @@ ENVIRONMENT=development
 DEBUG=true
 
 # Security
-JWT_SECRET_KEY=dev-secret-key-not-for-production
+JWT_SECRET_KEY=your_jwt_secret_key_here
 ACCESS_TOKEN_EXPIRE_MINUTES=30
 REFRESH_TOKEN_EXPIRE_DAYS=7
 

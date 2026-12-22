@@ -16,6 +16,12 @@ router.use(protect, isAdminOrManager);
 router.get('/repeat-orders', async (req, res) => {
   try {
     const tenantId = resolveRequestTenantId(req);
+    if (!tenantId) {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        message: 'A valid tenant assignment is required.',
+      });
+    }
     const { startDate, endDate } = req.query;
 
     const query = {

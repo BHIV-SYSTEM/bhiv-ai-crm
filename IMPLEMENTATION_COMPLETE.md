@@ -297,7 +297,7 @@ To enable supplier emails:
 2. Add SMTP credentials:
 ```env
 SMTP_USER=your-email@gmail.com
-SMTP_PASSWORD=your-app-password
+SMTP_PASSWORD=your_smtp_app_password_here
 ```
 
 When stock < threshold:

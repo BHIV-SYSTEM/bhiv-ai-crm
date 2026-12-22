@@ -133,9 +133,19 @@ router.post(
         : OPPORTUNITY_STAGE.LEAD;
 
       let resolvedCustomerId = customerId;
-      if (dealerId && !resolvedCustomerId) {
-        const dealer = await Dealer.findById(dealerId).select('customerUserId').lean();
-        resolvedCustomerId = dealer?.customerUserId || null;
+      if (dealerId) {
+        const dealer = await Dealer.findOne({ _id: dealerId, tenant_id: tenantId })
+          .select('customerUserId')
+          .lean();
+        if (!dealer) {
+          return res.status(HTTP_STATUS.NOT_FOUND).json({
+            success: false,
+            message: 'Dealer not found in this company',
+          });
+        }
+        if (!resolvedCustomerId) {
+          resolvedCustomerId = dealer.customerUserId || null;
+        }
       }
 
       const opp = await Opportunity.create({
@@ -320,7 +330,9 @@ router.post('/:id/convert-to-order', async (req, res) => {
     }
 
     const tenantId = opp.tenant_id;
-    const dealer = opp.dealerId ? await Dealer.findById(opp.dealerId).session(session) : null;
+    const dealer = opp.dealerId
+      ? await Dealer.findOne({ _id: opp.dealerId, tenant_id: tenantId }).session(session)
+      : null;
     const policy = await getCompanyAllocationPolicy(tenantId);
 
     const orderItems = [];
@@ -336,6 +348,7 @@ router.post('/:id/convert-to-order', async (req, res) => {
       totalReq += qty;
 
       const resv = await reserveProductUnitsAtomic({
+        tenantId,
         productId: item.productId,
         requestedQty: qty,
         allowPartial: policy.allowPartialFulfillment,

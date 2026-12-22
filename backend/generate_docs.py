@@ -436,7 +436,7 @@ Set up alerts in your `.env` file:
 ```bash
 SMTP_HOST=smtp.gmail.com
 SMTP_USER=your-email@gmail.com
-SMTP_PASSWORD=your-app-password
+SMTP_PASSWORD=your_smtp_app_password_here
 ALERT_RECIPIENTS=admin@company.com,ops@company.com
 SLACK_WEBHOOK_URL=https://hooks.slack.com/...
 ```
@@ -679,13 +679,13 @@ DASHBOARD_PORT=8501
 
 # Security
 SECRET_KEY=your-secret-key-here
-JWT_SECRET=your-jwt-secret-here
+JWT_SECRET=your_jwt_secret_here
 
 # Email Notifications
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_USER=your-email@gmail.com
-SMTP_PASSWORD=your-app-password
+SMTP_PASSWORD=your_smtp_app_password_here
 ALERT_RECIPIENTS=admin@company.com
 
 # Feature Flags

@@ -198,6 +198,7 @@ router.post(
         totalReq += qty;
 
         const resv = await reserveProductUnitsAtomic({
+          tenantId: effectiveTenant,
           productId: item.productId,
           requestedQty: qty,
           allowPartial: policy.allowPartialFulfillment,

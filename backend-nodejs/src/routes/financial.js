@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { protect } from '../middleware/auth.js';
+import { denyPortalRoles } from '../middleware/authorize.js';
 import { isBuyerRole } from '../config/constants.js';
+import { resolveRequestTenantId } from '../utils/tenantScope.js';
 import {
   REPORT_TYPES,
   callArtha,
@@ -50,8 +52,20 @@ const parseUpload = (field) => {
 };
 
 const safeId = (value) => String(value || '').replace(/[^\w-]/g, '').slice(0, 64);
-const tenantOf = (req) => req.user?.tenant_id || null;
+const tenantOf = (req) => resolveRequestTenantId(req, { allowAllForSuperAdmin: false });
 const traceOf = (req) => req.headers['x-trace-id'] || newTraceId();
+
+const requireValidTenant = (req, res, next) => {
+  if (!tenantOf(req)) {
+    return res.status(403).json({
+      success: false,
+      code: 'missing_tenant_scope',
+      message: 'A valid tenant assignment is required.',
+    });
+  }
+  next();
+};
+router.use(requireValidTenant);
 
 /* ------------------------------------------------------------------ status */
 
@@ -61,7 +75,7 @@ router.get('/status', async (req, res) => {
   res.json({ success: true, data, trace_id: traceId });
 });
 
-router.get('/company', async (req, res) => {
+router.get('/company', denyPortalRoles, async (req, res) => {
   const traceId = traceOf(req);
   const result = await callArtha({ path: '/settings/company', tenantId: tenantOf(req), traceId });
   if (!result.ok) return sendBridgeError(res, result);
@@ -70,7 +84,7 @@ router.get('/company', async (req, res) => {
 
 /* ----------------------------------------------------------------- reports */
 
-router.get('/reports/:type', async (req, res) => {
+router.get('/reports/:type', denyPortalRoles, async (req, res) => {
   const traceId = traceOf(req);
   const reportKey = String(req.params.type || '').toLowerCase();
   const upstreamPath = REPORT_TYPES[reportKey];
@@ -167,7 +181,7 @@ router.get('/invoices/:id/pdf', async (req, res) => {
   return res.send(result.buffer);
 });
 
-router.get('/expenses', async (req, res) => {
+router.get('/expenses', denyPortalRoles, async (req, res) => {
   const traceId = traceOf(req);
   const result = await callArtha({ path: '/expenses', query: req.query, tenantId: tenantOf(req), traceId });
   if (!result.ok) return sendBridgeError(res, result);
@@ -176,7 +190,7 @@ router.get('/expenses', async (req, res) => {
 
 /* ------------------------------------------------- compliance (GST and TDS) */
 
-router.get('/compliance', async (req, res) => {
+router.get('/compliance', denyPortalRoles, async (req, res) => {
   const traceId = traceOf(req);
   const tenantId = tenantOf(req);
   const query = req.query;
@@ -213,14 +227,14 @@ router.get('/compliance', async (req, res) => {
 
 /* ------------------------------------- dealers / statements (distribution) */
 
-router.get('/dealers', async (req, res) => {
+router.get('/dealers', denyPortalRoles, async (req, res) => {
   const traceId = traceOf(req);
   const result = await callArtha({ path: '/dealers', query: req.query, tenantId: tenantOf(req), traceId });
   if (!result.ok) return sendBridgeError(res, result);
   return sendBridgeResult(res, result);
 });
 
-router.get('/dealers/:id/summary', async (req, res) => {
+router.get('/dealers/:id/summary', denyPortalRoles, async (req, res) => {
   const traceId = traceOf(req);
   const id = safeId(req.params.id);
   if (!id) {
@@ -231,14 +245,14 @@ router.get('/dealers/:id/summary', async (req, res) => {
   return sendBridgeResult(res, result);
 });
 
-router.get('/statements', async (req, res) => {
+router.get('/statements', denyPortalRoles, async (req, res) => {
   const traceId = traceOf(req);
   const result = await callArtha({ path: '/statements', query: req.query, tenantId: tenantOf(req), traceId });
   if (!result.ok) return sendBridgeError(res, result);
   return sendBridgeResult(res, result);
 });
 
-router.post('/statements/upload', parseUpload('statement'), async (req, res) => {
+router.post('/statements/upload', denyPortalRoles, parseUpload('statement'), async (req, res) => {
   const traceId = traceOf(req);
   if (!req.file) {
     return res.status(400).json({
@@ -271,7 +285,7 @@ router.post('/statements/upload', parseUpload('statement'), async (req, res) => 
 
 /* ------------------------------------------------------ document ingestion */
 
-router.post('/documents', parseUpload('file'), async (req, res) => {
+router.post('/documents', denyPortalRoles, parseUpload('file'), async (req, res) => {
   const traceId = traceOf(req);
   if (!req.file) {
     return res.status(400).json({
@@ -339,14 +353,14 @@ router.put('/notifications/:id/read', async (req, res) => {
 
 /* ------------------------------------------------------------------- MITRA */
 
-router.get('/mitra/capabilities', async (req, res) => {
+router.get('/mitra/capabilities', denyPortalRoles, async (req, res) => {
   const traceId = traceOf(req);
   const result = await callArtha({ path: '/mitra/capabilities', tenantId: tenantOf(req), traceId });
   if (!result.ok) return sendBridgeError(res, result);
   return sendBridgeResult(res, result);
 });
 
-router.post('/mitra/chat', async (req, res) => {
+router.post('/mitra/chat', denyPortalRoles, async (req, res) => {
   const traceId = traceOf(req);
   const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
   if (!message) {

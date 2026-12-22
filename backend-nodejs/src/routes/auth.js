@@ -130,6 +130,19 @@ router.get('/sso/artha', (req, res) => {
   res.redirect(302, `${spaBase}/`);
 });
 
+const isDbConnectivityError = (err) => {
+  const name = err?.name || '';
+  const msg = String(err?.message || '');
+  return (
+    name === 'MongooseError' ||
+    name === 'MongoNetworkError' ||
+    name === 'MongoServerSelectionError' ||
+    name === 'MongoNotConnectedError' ||
+    name === 'MongoTopologyClosedError' ||
+    /buffering timed out|not connected|topology was destroyed|client must be connected/i.test(msg)
+  );
+};
+
 // @route   POST /api/auth/register
 // @desc    Register new user (Admin only can create users via separate endpoint)
 // @access  Public (for first admin only)
@@ -139,6 +152,19 @@ router.post('/register', [
   body('name').notEmpty().withMessage('Name is required')
 ], validate, async (req, res) => {
   try {
+    if (!process.env.JWT_SECRET) {
+      return res.status(503).json({
+        success: false,
+        message: 'Authentication service is not configured.'
+      });
+    }
+    if (mongoose.connection.readyState !== 1) {
+      return res.status(503).json({
+        success: false,
+        message: 'Authentication database is unavailable.'
+      });
+    }
+
     const { email, password, name } = req.body;
 
     // Check if this is the first user (will be admin)
@@ -170,6 +196,12 @@ router.post('/register', [
       }
     });
   } catch (error) {
+    if (mongoose.connection.readyState !== 1 || isDbConnectivityError(error)) {
+      return res.status(503).json({
+        success: false,
+        message: 'Authentication database is unavailable.'
+      });
+    }
     res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({
       success: false,
       message: error.message
@@ -185,44 +217,38 @@ router.post('/login', [
   body('password').notEmpty().withMessage('Password is required')
 ], validate, async (req, res) => {
   try {
-    const { email, password } = req.body;
-
-    // Check if database is offline or in Standalone mode
-    if (mongoose.connection.readyState !== 1) {
-      const role = email.includes('admin') ? 'admin' : email.includes('manager') ? 'manager' : 'customer';
-      const fallbackUser = {
-        _id: 'usr_standalone_001',
-        name: email.includes('admin') ? 'System Administrator' : email.includes('manager') ? 'Operations Manager' : 'Customer Account',
-        email,
-        role,
-        tenant_id: 'tenant_sampada_001',
-        isActive: true,
-        toPublicJSON: function() {
-          return {
-            _id: this._id,
-            name: this.name,
-            email: this.email,
-            role: this.role,
-            tenant_id: this.tenant_id,
-            isActive: this.isActive
-          };
-        }
-      };
-      const token = generateToken(fallbackUser._id);
-      return res.json({
-        success: true,
-        message: 'Login successful (Standalone Mode)',
-        data: {
-          user: fallbackUser.toPublicJSON(),
-          token
-        }
+    if (!process.env.JWT_SECRET) {
+      return res.status(503).json({
+        success: false,
+        message: 'Authentication service is not configured.'
       });
     }
 
-    // Find user with password field
-    const user = await User.findOne({ email }).select('+password');
+    // Fail closed when database is offline — never fabricate fallback identities or bypass password checks.
+    if (mongoose.connection.readyState !== 1) {
+      return res.status(503).json({
+        success: false,
+        message: 'Authentication database is unavailable.'
+      });
+    }
 
-    if (!user) {
+    const normalizedEmail = String(req.body.email).toLowerCase().trim();
+    const { password } = req.body;
+
+    // Find user with password field
+    const user = await User.findOne({ email: normalizedEmail }).select('+password');
+
+    if (!user || user.isDeleted === true || Boolean(user.deletedAt)) {
+      return res.status(HTTP_STATUS.UNAUTHORIZED).json({
+        success: false,
+        message: 'Invalid credentials'
+      });
+    }
+
+    // Check password before disclosing account status details
+    const isPasswordValid = await user.comparePassword(password);
+
+    if (!isPasswordValid) {
       return res.status(HTTP_STATUS.UNAUTHORIZED).json({
         success: false,
         message: 'Invalid credentials'
@@ -237,28 +263,31 @@ router.post('/login', [
       });
     }
 
-    // Check if user's company workspace is active
+    // Check if user's company workspace is valid and active
     let companyDoc = null;
-    if (user.role !== USER_ROLES.SUPER_ADMIN && user.tenant_id) {
-      companyDoc = await Company.findOne({ tenant_id: user.tenant_id })
+    if (user.role !== USER_ROLES.SUPER_ADMIN) {
+      const tenantId = typeof user.tenant_id === 'string' ? user.tenant_id.trim() : '';
+      if (!tenantId) {
+        return res.status(HTTP_STATUS.FORBIDDEN).json({
+          success: false,
+          message: 'A valid tenant assignment is required.'
+        });
+      }
+      companyDoc = await Company.findOne({ tenant_id: tenantId })
         .select('name code tenant_id isActive')
         .lean();
-      if (companyDoc && !companyDoc.isActive) {
+      if (!companyDoc) {
+        return res.status(HTTP_STATUS.FORBIDDEN).json({
+          success: false,
+          message: 'Invalid or unregistered tenant workspace.'
+        });
+      }
+      if (!companyDoc.isActive) {
         return res.status(HTTP_STATUS.FORBIDDEN).json({
           success: false,
           message: `Company workspace "${companyDoc.name}" is suspended. Contact Super Admin.`
         });
       }
-    }
-
-    // Check password
-    const isPasswordValid = await user.comparePassword(password);
-
-    if (!isPasswordValid) {
-      return res.status(HTTP_STATUS.UNAUTHORIZED).json({
-        success: false,
-        message: 'Invalid credentials'
-      });
     }
 
     // Update last login
@@ -281,24 +310,10 @@ router.post('/login', [
       }
     });
   } catch (error) {
-    // If DB error occurs during findOne, fallback to Standalone login
-    if (error.name === 'MongooseError' || error.message.includes('buffering timed out')) {
-      const { email } = req.body;
-      const role = email?.includes('admin') ? 'admin' : email?.includes('manager') ? 'manager' : 'customer';
-      const fallbackUser = {
-        _id: 'usr_standalone_001',
-        name: email?.includes('admin') ? 'System Administrator' : 'Operations Manager',
-        email: email || 'admin@company.com',
-        role,
-        tenant_id: 'tenant_sampada_001',
-        isActive: true,
-        toPublicJSON: function() { return { _id: this._id, name: this.name, email: this.email, role: this.role, tenant_id: this.tenant_id, isActive: this.isActive }; }
-      };
-      const token = generateToken(fallbackUser._id);
-      return res.json({
-        success: true,
-        message: 'Login successful (Standalone Mode)',
-        data: { user: fallbackUser.toPublicJSON(), token }
+    if (mongoose.connection.readyState !== 1 || isDbConnectivityError(error)) {
+      return res.status(503).json({
+        success: false,
+        message: 'Authentication database is unavailable.'
       });
     }
 

@@ -9,7 +9,7 @@ import {
   saveActiveReceivablesLedger,
   enrichReceivablesForUI,
 } from '../services/brightConnectionLedgerService.js';
-import { resolveRequestTenantId, tenantFilter } from '../utils/tenantScope.js';
+import { resolveRequestTenantId, tenantFilter, isSuperAdminUser } from '../utils/tenantScope.js';
 
 const pdfUpload = multer({
   storage: multer.memoryStorage(),
@@ -87,6 +87,31 @@ const setuAuth = (req, res, next) => {
 
 router.use(setuAuth);
 
+const resolveSetuTenantId = (req, { allowAllForSuperAdmin = false, allowBodyTenantForMachine = false } = {}) => {
+  if (req.user) {
+    return resolveRequestTenantId(req, { allowAllForSuperAdmin });
+  }
+  const machineTenant =
+    req.get('X-Tenant-Id') ||
+    req.query?.tenant_id ||
+    (allowBodyTenantForMachine ? req.body?.tenant_id : null) ||
+    null;
+  const clean = typeof machineTenant === 'string' ? machineTenant.trim() : '';
+  if (!clean || clean.toLowerCase() === 'all') return null;
+  return clean;
+};
+
+const getSetuTenantFilter = (req, { allowAllForSuperAdmin = true } = {}) => {
+  if (req.user) {
+    return { ok: true, filter: tenantFilter(req, { allowAllForSuperAdmin }) };
+  }
+  const machineTenant = resolveSetuTenantId(req, { allowAllForSuperAdmin: false });
+  if (!machineTenant) {
+    return { ok: false, filter: null };
+  }
+  return { ok: true, filter: { tenant_id: machineTenant } };
+};
+
 
 // MongoDB Schema for SETU Ingested Signals
 const setuSignalSchema = new mongoose.Schema({
@@ -140,7 +165,20 @@ async function handleSignalIngest(req, res) {
     const resolvedSignalType = signal_type || req.params.signal_type || 'compliance';
     const resolvedSeverity = severity || (payload && payload.severity) || 'INFO';
     const resolvedTimestamp = timestamp || (payload && payload.timestamp) || new Date().toISOString();
-    const resolvedTenantId = tenant_id || (payload && payload.tenant_id) || 'tenant_artha';
+    const callerTenantId = req.user
+      ? resolveRequestTenantId(req, { allowAllForSuperAdmin: false })
+      : null;
+    const requestedTenantId = tenant_id || (payload && payload.tenant_id) || req.get('X-Tenant-Id') || null;
+    const resolvedTenantId = req.user && !isSuperAdminUser(req.user)
+      ? callerTenantId
+      : (requestedTenantId || callerTenantId);
+    if (!resolvedTenantId) {
+      return res.status(400).json({
+        success: false,
+        error: 'missing_tenant_id',
+        message: 'A valid tenant_id is required for signal ingestion'
+      });
+    }
 
     // Resolve source_context
     const resolvedSourceContext = source_context || (payload && payload.source_context) || {
@@ -282,8 +320,21 @@ router.post('/dealer-directory', async (req, res) => {
       return res.status(503).json({ success: false, error: 'db_unavailable', message: 'Database not connected' });
     }
 
-    const customers = await User.find({ role: 'customer', isActive: true })
-      .select('name email phone shopDetails createdAt')
+    const scopedTenantId = resolveSetuTenantId(req, { allowBodyTenantForMachine: true });
+    if (!scopedTenantId) {
+      return res.status(400).json({
+        success: false,
+        error: 'missing_tenant_id',
+        message: 'tenant_id is required for dealer directory export',
+      });
+    }
+
+    const customers = await User.find({
+      role: { $in: ['customer', 'dealer'] },
+      isActive: true,
+      tenant_id: scopedTenantId,
+    })
+      .select('name email phone shopDetails createdAt tenant_id')
       .lean();
 
     const dealers = customers
@@ -321,10 +372,18 @@ router.post('/dealer-directory', async (req, res) => {
 router.get('/signals/:trace_id', async (req, res) => {
   try {
     const { trace_id } = req.params;
-    let signals = [];
+    const scope = getSetuTenantFilter(req, { allowAllForSuperAdmin: true });
+    if (!scope.ok) {
+      return res.status(403).json({
+        success: false,
+        error: 'missing_tenant_scope',
+        message: 'X-Tenant-Id is required to retrieve signal traces',
+      });
+    }
 
+    let signals = [];
     if (mongoose.connection.readyState === 1) {
-      signals = await SetuSignal.find({ trace_id }).lean();
+      signals = await SetuSignal.find({ trace_id, ...scope.filter }).lean();
     }
 
     return res.status(200).json({
@@ -427,7 +486,14 @@ router.post('/bright/field-visits', (req, res) => {
  */
 router.get('/bright/receivables', async (req, res) => {
   try {
-    const tenantId = req.user ? resolveRequestTenantId(req) : null;
+    const tenantId = resolveSetuTenantId(req);
+    if (!tenantId) {
+      return res.status(403).json({
+        success: false,
+        error: 'missing_tenant_scope',
+        message: 'A valid tenant assignment is required to access receivables.',
+      });
+    }
     const raw = await loadActiveReceivablesLedger(tenantId, { allowEmptyForNewTenant: true });
     const enriched = enrichReceivablesForUI(raw);
     return res.status(200).json({ success: true, ...enriched });
@@ -454,7 +520,14 @@ router.post('/bright/receivables/upload-pdf', (req, res) => {
       return res.status(400).json({ success: false, error: 'missing_file', message: 'Please attach a PDF file in the "file" field.' });
     }
     try {
-      const tenantId = req.user ? resolveRequestTenantId(req) : null;
+      const tenantId = resolveSetuTenantId(req);
+      if (!tenantId) {
+        return res.status(403).json({
+          success: false,
+          error: 'missing_tenant_scope',
+          message: 'A valid tenant assignment is required to upload receivables.',
+        });
+      }
       const canonical = await parseReceivablePdfBuffer(
         req.file.buffer,
         req.file.originalname || 'Receivable.pdf'
@@ -656,15 +729,25 @@ router.get('/telemetry/:trace_id', async (req, res) => {
  */
 router.post('/mitra/query', async (req, res) => {
   try {
-    const { query, tenant_id, store_id } = req.body || {};
+    const { query, tenant_id: requestedTenantId, store_id } = req.body || {};
+    const tenant_id = req.user && !isSuperAdminUser(req.user)
+      ? resolveRequestTenantId(req, { allowAllForSuperAdmin: false })
+      : requestedTenantId;
+    if (req.user && !isSuperAdminUser(req.user) && requestedTenantId && requestedTenantId !== tenant_id) {
+      return res.status(403).json({
+        success: false,
+        error: 'tenant_mismatch',
+        message: 'Forbidden: cannot query another tenant via Mitra',
+      });
+    }
     if (!tenant_id || !store_id) {
       return res.status(400).json({ success: false, error: 'missing_scope', message: 'tenant_id and store_id are required for scoped queries' });
     }
 
-    // Check ingested Bright Connection receivables first when querying within tenant_bright_connection
+    // Check ingested Bright Connection receivables when querying within the scoped tenant
     if (tenant_id === 'tenant_bright_connection') {
       try {
-        const raw = await loadActiveReceivablesLedger();
+        const raw = await loadActiveReceivablesLedger(tenant_id, { allowEmptyForNewTenant: true });
         const customers = raw.customers || [];
         const meta = raw.metadata || {};
         if (store_id === 'BRIGHT_CONNECTION_RECEIVABLES') {
@@ -970,13 +1053,21 @@ router.get('/ui/dashboard/:trace_id', async (req, res) => {
  */
 router.get('/stores/summary', async (req, res) => {
   try {
-    let dbStores = [];
+    const scope = getSetuTenantFilter(req, { allowAllForSuperAdmin: true });
+    if (!scope.ok) {
+      return res.status(403).json({
+        success: false,
+        error: 'missing_tenant_scope',
+        message: 'A valid tenant assignment is required.',
+      });
+    }
+
+    const dbStores = [];
     if (mongoose.connection.readyState === 1) {
-      const tFilter = req.user ? tenantFilter(req, { allowAllForSuperAdmin: true }) : {};
-      const users = await User.find({ role: 'customer', ...tFilter }).lean();
+      const users = await User.find({ role: { $in: ['customer', 'dealer'] }, ...scope.filter }).lean();
       for (const u of users) {
         const orderStats = await Order.aggregate([
-          { $match: { customerId: u._id } },
+          { $match: { customerId: u._id, tenant_id: u.tenant_id } },
           { $group: { _id: '$status', total: { $sum: '$totalAmount' }, count: { $sum: 1 } } }
         ]);
         const totalOrders = orderStats.reduce((sum, item) => sum + item.count, 0);
@@ -987,38 +1078,19 @@ router.get('/stores/summary', async (req, res) => {
           id: String(u._id),
           name: u.shopDetails?.shopName || u.name,
           code: `STR-DB-${String(u._id).slice(-4).toUpperCase()}`,
-          gstin: u.shopDetails?.gstNumber || '27AAACS9876E1Z4',
-          address: u.shopDetails?.address || 'Mumbai, Maharashtra',
+          gstin: u.shopDetails?.gstNumber || '',
+          address: u.shopDetails?.address || '',
           lat: 19.1197,
           lng: 72.8464,
           verified: true,
-          outstandingBalance: `₹ ${(outstanding || 84250).toLocaleString()}`,
+          outstandingBalance: `₹ ${outstanding.toLocaleString()}`,
           creditLimit: '₹ 5,00,000',
-          lastPayment: `₹ ${(lifetimeRevenue || 45000).toLocaleString()}`,
-          lifetimeRevenue: `₹ ${(lifetimeRevenue || 1248500).toLocaleString()}`,
+          lastPayment: `₹ ${lifetimeRevenue.toLocaleString()}`,
+          lifetimeRevenue: `₹ ${lifetimeRevenue.toLocaleString()}`,
           totalOrders,
           accountStatus: 'Good Standing'
         });
       }
-    }
-
-    if (dbStores.length === 0) {
-      dbStores = [
-        {
-          id: 'store-mumbai-01',
-          name: 'Sharma Electricals & Hardware',
-          code: 'STR-MUM-001',
-          gstin: '27AAACS9876E1Z4',
-          lat: 19.1197,
-          lng: 72.8464,
-          address: 'Andheri East, Mumbai, Maharashtra 400069',
-          verified: true,
-          outstandingBalance: '₹ 84,250',
-          creditLimit: '₹ 5,00,000',
-          lastPayment: '₹ 45,000',
-          accountStatus: 'Good Standing'
-        }
-      ];
     }
 
     return res.status(200).json({ success: true, stores: dbStores });

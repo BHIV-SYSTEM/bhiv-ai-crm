@@ -21,8 +21,8 @@ const isSeller = (user) => user?.role === USER_ROLES.SELLER;
  * assigned by an admin (PUT /api/orders/:id/assign); a seller only ever sees
  * and moves the ones assigned to them.
  */
-const sellerOrderNumbers = (userId) =>
-  Order.find({ assignedSeller: userId })
+const sellerOrderNumbers = (req) =>
+  Order.find({ ...tenantFilter(req, { allowAllForSuperAdmin: true }), assignedSeller: req.user._id })
     .select('orderNumber')
     .lean()
     .then((rows) => rows.map((o) => o.orderNumber));
@@ -70,8 +70,8 @@ router.get('/shipments', async (req, res) => {
         shipments = await Shipment.find({ ...query, order_id: { $in: ownOrderNumbers } }).lean();
       } else if (isSeller(req.user)) {
         // Sellers only see parcels the admin assigned to them
-        const assigned = await sellerOrderNumbers(req.user._id);
-        shipments = await Shipment.find({ ...query, order_id: { $in: assigned } }).lean();
+        const assigned = await sellerOrderNumbers(req);
+        shipments = await Shipment.find({ ...query, ...tenantFilter(req, { allowAllForSuperAdmin: true }), order_id: { $in: assigned } }).lean();
       } else {
         const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
         shipments = await Shipment.find({ ...query, ...tFilter }).lean();
@@ -142,10 +142,11 @@ router.get('/track/:trackingNumber', async (req, res) => {
 router.get('/order/:orderId', async (req, res) => {
   try {
     const { orderId } = req.params;
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
 
     if (isCustomer(req.user)) {
       // Ownership: the order number must belong to the calling customer.
-      const order = await Order.findOne({ orderNumber: orderId })
+      const order = await Order.findOne({ orderNumber: orderId, ...tFilter })
         .select('customerId orderNumber')
         .lean();
       if (!order || String(order.customerId) !== String(req.user._id)) {
@@ -153,7 +154,7 @@ router.get('/order/:orderId', async (req, res) => {
       }
     } else if (isSeller(req.user)) {
       // Sellers only see parcels the admin assigned to them
-      const order = await Order.findOne({ orderNumber: orderId })
+      const order = await Order.findOne({ orderNumber: orderId, ...tFilter })
         .select('assignedSeller orderNumber')
         .lean();
       if (!order || String(order.assignedSeller || '') !== String(req.user._id)) {
@@ -163,10 +164,10 @@ router.get('/order/:orderId', async (req, res) => {
 
     let shipment = null;
     if (mongoose.connection.readyState === 1) {
-      shipment = await Shipment.findOne({ order_id: orderId }).lean();
+      shipment = await Shipment.findOne({ order_id: orderId, ...tFilter }).lean();
     }
 
-    if (!shipment) {
+    if (!shipment || !canAccessTenantDoc(req, shipment)) {
       return res.status(404).json({ success: false, message: 'No shipment found for this order' });
     }
 
@@ -257,10 +258,13 @@ router.put('/shipments/:id/status', async (req, res) => {
     if (!shipment) {
       return res.status(404).json({ success: false, message: 'Shipment not found' });
     }
+    if (!canAccessTenantDoc(req, shipment)) {
+      return res.status(403).json({ success: false, message: 'Forbidden: shipment belongs to another company' });
+    }
 
     // Sellers can only move parcels the admin assigned to them
     if (isSeller(req.user)) {
-      const assigned = await sellerOrderNumbers(req.user._id);
+      const assigned = await sellerOrderNumbers(req);
       if (!assigned.includes(shipment.order_id)) {
         return res.status(HTTP_STATUS.FORBIDDEN).json({
           success: false,
@@ -319,11 +323,12 @@ router.put('/shipments/:id/status', async (req, res) => {
     // Notify the customer who owns the linked order (best effort, non-blocking).
     setImmediate(async () => {
       try {
-        const order = await Order.findOne({ orderNumber: shipment.order_id })
+        const order = await Order.findOne({ orderNumber: shipment.order_id, tenant_id: shipment.tenant_id })
           .select('customerId orderNumber')
           .lean();
         if (!order?.customerId) return;
         await Notification.notifyUsers([order.customerId], {
+          tenant_id: shipment.tenant_id,
           type: 'shipment',
           level: status === 'DELIVERED' ? 'success' : 'info',
           title: `${step.label} — order ${shipment.order_id}`,
@@ -365,17 +370,18 @@ router.get('/portal', async (req, res) => {
       });
     }
 
+    const tFilter = tenantFilter(req, { allowAllForSuperAdmin: true });
     const shipments = mongoose.connection.readyState === 1
       ? await Shipment.find(
           isSeller(req.user)
-            ? { order_id: { $in: await sellerOrderNumbers(req.user._id) } }
-            : tenantFilter(req, { allowAllForSuperAdmin: true })
+            ? { ...tFilter, order_id: { $in: await sellerOrderNumbers(req) } }
+            : tFilter
         ).sort({ updatedAt: -1 }).limit(200).lean()
       : [];
 
     const orderNumbers = [...new Set(shipments.map((s) => s.order_id).filter(Boolean))];
     const orders = orderNumbers.length > 0
-      ? await Order.find({ orderNumber: { $in: orderNumbers } })
+      ? await Order.find({ ...tFilter, orderNumber: { $in: orderNumbers } })
         .select('orderNumber status totalAmount customerId items createdAt tracking shippingAddress')
         .populate('customerId', 'name email shopDetails')
         .lean()
@@ -406,8 +412,16 @@ router.post('/run', async (req, res) => {
       });
     }
 
+    const tenantId = resolveRequestTenantId(req);
+    if (!tenantId) {
+      return res.status(HTTP_STATUS.FORBIDDEN).json({
+        success: false,
+        message: 'A valid tenant assignment is required',
+      });
+    }
+
     const newShipment = {
-      tenant_id: resolveRequestTenantId(req),
+      tenant_id: tenantId,
       shipment_id: `SHP-${Date.now().toString().slice(-4)}`,
       tracking_number: `TRK-${Math.floor(100000 + Math.random() * 900000)}`,
       order_id: `ORD-${Math.floor(1000 + Math.random() * 9000)}`,

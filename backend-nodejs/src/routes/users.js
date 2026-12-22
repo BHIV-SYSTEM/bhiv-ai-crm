@@ -5,7 +5,7 @@ import Company from '../models/Company.js';
 import { protect } from '../middleware/auth.js';
 import { isAdmin } from '../middleware/authorize.js';
 import { validate } from '../middleware/validate.js';
-import { HTTP_STATUS, USER_ROLES, DEFAULT_TENANT_ID } from '../config/constants.js';
+import { HTTP_STATUS, USER_ROLES } from '../config/constants.js';
 import { isSuperAdminUser, resolveRequestTenantId } from '../utils/tenantScope.js';
 import { canManageRole, getRoleRank } from '../services/rbacService.js';
 
@@ -62,7 +62,13 @@ router.get('/stats/summary', isAdmin, async (req, res) => {
 
     const baseQuery = {};
     if (!isSuper) {
-      baseQuery.tenant_id = req.user.tenant_id || DEFAULT_TENANT_ID;
+      if (!scopedTenant) {
+        return res.status(HTTP_STATUS.FORBIDDEN).json({
+          success: false,
+          message: 'A valid tenant assignment is required.',
+        });
+      }
+      baseQuery.tenant_id = scopedTenant;
       baseQuery.role = { $ne: USER_ROLES.SUPER_ADMIN };
     } else if (scopedTenant) {
       baseQuery.tenant_id = scopedTenant;
@@ -130,7 +136,13 @@ router.get('/', isAdmin, async (req, res) => {
     const query = {};
 
     if (!isSuper) {
-      query.tenant_id = req.user.tenant_id || DEFAULT_TENANT_ID;
+      if (!scopedTenant) {
+        return res.status(HTTP_STATUS.FORBIDDEN).json({
+          success: false,
+          message: 'A valid tenant assignment is required.',
+        });
+      }
+      query.tenant_id = scopedTenant;
       // Regular company Admin can NEVER view super_admin accounts
       query.role = { $ne: USER_ROLES.SUPER_ADMIN };
     } else if (scopedTenant) {
@@ -270,8 +282,14 @@ router.post(
             (typeof requestedTenant === 'string' && requestedTenant.trim()) ||
             (typeof req.headers['x-tenant-id'] === 'string' && req.headers['x-tenant-id'] !== 'all'
               ? req.headers['x-tenant-id'].trim()
-              : '') ||
-            DEFAULT_TENANT_ID;
+              : '');
+
+          if (!assignedTenant) {
+            return res.status(HTTP_STATUS.BAD_REQUEST).json({
+              success: false,
+              message: 'tenant_id is required when creating a non-super-admin user.',
+            });
+          }
 
           const companyExists = await Company.findOne({ tenant_id: assignedTenant }).lean();
           if (!companyExists) {
@@ -283,7 +301,13 @@ router.post(
         }
       } else {
         // Admin is strictly locked to their own company tenant_id
-        assignedTenant = req.user.tenant_id || DEFAULT_TENANT_ID;
+        assignedTenant = resolveRequestTenantId(req, { allowAllForSuperAdmin: false });
+        if (!assignedTenant) {
+          return res.status(HTTP_STATUS.FORBIDDEN).json({
+            success: false,
+            message: 'A valid tenant assignment is required.',
+          });
+        }
       }
 
       if (assignedTenant && role !== USER_ROLES.SUPER_ADMIN) {
@@ -351,9 +375,11 @@ router.get('/:id', isAdmin, async (req, res) => {
     }
 
     if (!isSuperAdminUser(req.user)) {
+      const callerTenant = resolveRequestTenantId(req, { allowAllForSuperAdmin: false });
       if (
+        !callerTenant ||
         user.role === USER_ROLES.SUPER_ADMIN ||
-        user.tenant_id !== (req.user.tenant_id || DEFAULT_TENANT_ID)
+        user.tenant_id !== callerTenant
       ) {
         return res.status(HTTP_STATUS.FORBIDDEN).json({
           success: false,
@@ -406,9 +432,11 @@ router.put('/:id', isAdmin, async (req, res) => {
     }
 
     if (!isSuper) {
+      const callerTenant = resolveRequestTenantId(req, { allowAllForSuperAdmin: false });
       if (
+        !callerTenant ||
         user.role === USER_ROLES.SUPER_ADMIN ||
-        user.tenant_id !== (req.user.tenant_id || DEFAULT_TENANT_ID)
+        user.tenant_id !== callerTenant
       ) {
         return res.status(HTTP_STATUS.FORBIDDEN).json({
           success: false,
@@ -505,9 +533,11 @@ router.delete('/:id', isAdmin, async (req, res) => {
     }
 
     if (!isSuper) {
+      const callerTenant = resolveRequestTenantId(req, { allowAllForSuperAdmin: false });
       if (
+        !callerTenant ||
         user.role === USER_ROLES.SUPER_ADMIN ||
-        user.tenant_id !== (req.user.tenant_id || DEFAULT_TENANT_ID)
+        user.tenant_id !== callerTenant
       ) {
         return res.status(HTTP_STATUS.FORBIDDEN).json({
           success: false,

@@ -144,7 +144,7 @@ To enable automated restock emails to suppliers:
 2. Add your SMTP credentials:
 ```env
 SMTP_USER=your-email@gmail.com
-SMTP_PASSWORD=your-app-password
+SMTP_PASSWORD=your_smtp_app_password_here
 ```
 
 For Gmail, create an [App Password](https://myaccount.google.com/apppasswords).

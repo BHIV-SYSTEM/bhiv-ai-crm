@@ -102,6 +102,7 @@ router.post('/run-procurement', isAdminOrManager, async (req, res) => {
       const requestedQuantity = Math.max((product.minThreshold || 0) - (product.stockQuantity || 0), 1);
 
       const existingOpen = await RestockRequest.findOne({
+        tenant_id: product.tenant_id,
         productId: product._id,
         status: { $in: [RESTOCK_STATUS.PENDING, RESTOCK_STATUS.EMAIL_SENT] }
       }).sort({ createdAt: -1 });
@@ -279,7 +280,7 @@ router.put('/:id/complete', isAdminOrManager, async (req, res) => {
       });
     }
 
-    const product = await Product.findById(request.productId);
+    const product = await Product.findOne({ _id: request.productId, tenant_id: request.tenant_id });
 
     if (!product) {
       return res.status(HTTP_STATUS.NOT_FOUND).json({

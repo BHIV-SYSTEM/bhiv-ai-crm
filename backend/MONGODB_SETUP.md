@@ -88,7 +88,7 @@ To use MongoDB Atlas instead of local MongoDB:
 4. Update `.env`:
 
 ```bash
-MONGODB_URL=mongodb+srv://username:password@cluster.mongodb.net/ai_crm_logistics?retryWrites=true&w=majority
+MONGODB_URL=mongodb+srv://<DB_USER>:<DB_PASSWORD>@<CLUSTER_HOST>/<DB_NAME>?retryWrites=true&w=majority
 ```
 
 ## Migration from SQLite

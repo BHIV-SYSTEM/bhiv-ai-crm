@@ -86,19 +86,26 @@ const connectDatabase = async () => {
     }
   }
 
-  // 2) Local MongoDB fallback (kept for offline/dev setups that run mongod locally).
-  console.log('🔄 Attempting fallback to local MongoDB (mongodb://127.0.0.1:27017/ai_crm_logistics)...');
-  try {
-    await mongoose.connect(LOCAL_URI, LOCAL_OPTIONS);
-    console.log('✅ Fallback Local MongoDB Connected Successfully');
-    return;
-  } catch {
-    console.log('ℹ️ SETU Standalone / In-Memory Mode active — automatic Atlas reconnection enabled.');
+  // 2) Local MongoDB fallback (development/non-production only, never in production).
+  const isProduction = process.env.NODE_ENV === 'production';
+  const allowLocalFallback = !isProduction && process.env.ALLOW_LOCAL_DB_FALLBACK !== 'false';
+  if (allowLocalFallback) {
+    console.log('🔄 Attempting fallback to local MongoDB (mongodb://127.0.0.1:27017/ai_crm_logistics)...');
+    try {
+      await mongoose.connect(LOCAL_URI, LOCAL_OPTIONS);
+      console.log('✅ Fallback Local MongoDB Connected Successfully');
+      return;
+    } catch {
+      console.warn('⚠️ Local MongoDB unavailable — database offline; authenticated routes fail closed (503).');
+    }
+  } else {
+    console.error('❌ Primary MongoDB unavailable in production — failing closed (503) until primary DB reconnects.');
   }
 
   // 3) Last resort: no reachable database. Stop queries from hanging on the
   //    missing connection, and keep retrying Atlas in the background so the
-  //    server heals itself when the network comes back.
+  //    server heals itself when the network comes back. Authentication remains
+  //    strictly fail-closed (503) while disconnected and after reconnection.
   mongoose.set('bufferCommands', false);
   startBackgroundReconnect();
 };

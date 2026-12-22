@@ -11,7 +11,7 @@ import sys
 
 # Connection strings
 LOCAL_URI = "mongodb://localhost:27017/"
-ATLAS_URI = "mongodb+srv://blackholeinfiverse51:Blackhole051@cluster0.7c16heb.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0"
+ATLAS_URI = "mongodb+srv://<DB_USER>:<DB_PASSWORD>@<CLUSTER_HOST>/<DB_NAME>?retryWrites=true&w=majority"
 DATABASE_NAME = "ai_crm_logistics"
 
 def print_status(message, status="INFO"):

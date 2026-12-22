@@ -23,6 +23,7 @@ import mongoose from 'mongoose';
 import connectDatabase from './config/database.js';
 import bootstrapPlatform from './utils/bootstrapPlatform.js';
 import errorHandler from './middleware/errorHandler.js';
+import { redactUrlQuery } from './utils/logRedactor.js';
 import { protect } from './middleware/auth.js';
 import { initRealtime } from './services/realtimeService.js';
 
@@ -154,11 +155,12 @@ app.use('/api/', limiter);
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// Logging middleware
+// Logging middleware (redact query strings in access logs so tokens/emails never leak to stdout)
+morgan.token('safe-url', (req) => redactUrlQuery(req.originalUrl || req.url));
 if (process.env.NODE_ENV === 'development') {
-  app.use(morgan('dev'));
+  app.use(morgan(':method :safe-url :status :response-time ms'));
 } else {
-  app.use(morgan('combined'));
+  app.use(morgan(':remote-addr - :method :safe-url HTTP/:http-version :status :res[content-length]'));
 }
 
 // Health check handler

@@ -166,7 +166,7 @@ Configure SMTP in `.env`:
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_USER=your-email@gmail.com
-SMTP_PASSWORD=your-app-password
+SMTP_PASSWORD=your_smtp_app_password_here
 SMTP_FROM_EMAIL=noreply@yourcompany.com
 ```
 

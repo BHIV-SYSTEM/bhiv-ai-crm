@@ -33,7 +33,7 @@ class MongoDBConnection:
             password = os.getenv('MONGODB_PASSWORD', '')
             
             if username and password:
-                mongodb_url = f"mongodb://{username}:{password}@{host}:{port}/{database}?authSource=admin"
+                mongodb_url = f"mongodb+srv://<DB_USER>:<DB_PASSWORD>@<CLUSTER_HOST>/<DB_NAME>?retryWrites=true&w=majority"
             else:
                 mongodb_url = f"mongodb://{host}:{port}/{database}"
         
