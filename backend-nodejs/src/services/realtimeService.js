@@ -5,6 +5,7 @@ import User from '../models/User.js';
 import Company from '../models/Company.js';
 import Dealer from '../models/Dealer.js';
 import { USER_ROLES, isBuyerRole } from '../config/constants.js';
+import { isOriginAllowed } from '../utils/corsPolicy.js';
 
 let ioInstance = null;
 
@@ -12,33 +13,13 @@ export function getRealtimeIO() {
   return ioInstance;
 }
 
-const isAllowedSocketOrigin = (origin) => {
-  if (!origin) return true;
-  const configured = (process.env.CORS_ORIGINS || '')
-    .split(',')
-    .map((o) => o.trim())
-    .filter(Boolean);
-  if (configured.includes(origin)) return true;
-  if (
-    origin === 'https://ai-crm-sigma-five.vercel.app' ||
-    origin === 'https://setu.blackholeinfiverse.com' ||
-    origin === 'https://niyantrankendra.blackholeinfiverse.com'
-  ) {
-    return true;
-  }
-  if (process.env.NODE_ENV !== 'production') {
-    return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
-  }
-  return false;
-};
-
 export function initRealtime(httpServer) {
   if (!httpServer) return null;
 
   ioInstance = new Server(httpServer, {
     cors: {
       origin: (origin, callback) => {
-        if (isAllowedSocketOrigin(origin)) return callback(null, true);
+        if (isOriginAllowed(origin)) return callback(null, true);
         return callback(new Error('Origin not allowed by Socket.IO CORS policy'));
       },
       credentials: true,

@@ -31,8 +31,9 @@ All P0 authentication, authorization, IDOR, and multi-tenant isolation code vuln
 | SEC-10 | 2.6 | Socket.IO default-tenant fallback, unverified `dealer:subscribe` room joins, unprivileged `/api/notifications/test-push`, unscoped `notifyAdminsAndManagers` | HIGH (P1) | **FIXED** | `realtimeService.js`, `notifications.js`, `pushNotificationService.js` |
 | SEC-11 | 3.1 | Tracked `.env*` files and literal credentials in tracked docs/examples/scripts & Git history | CRITICAL (P0/P1) | **PARTIAL / ROTATION OPEN** | Sanitized 21 tracked files & untracked 4 env files in `076da81`; external credential rotation & history rewrite remain **OPEN** |
 | SEC-12 | 3.2 | Password-based SSH (`sshpass`), `StrictHostKeyChecking=no`, missing test/audit gates in CI/CD | HIGH (P1) | **FIXED (CI secrets OPEN)** | `.github/workflows/deploy.yml` updated; GitHub Actions secrets `VM_SSH_PRIVATE_KEY` & `VM_SSH_KNOWN_HOSTS` must be populated |
-| SEC-13 | 3.3 | Docker Compose exposed DB/backend ports on `0.0.0.0` & backend running as `root` | MEDIUM/HIGH (P1) | **FIXED** | `docker-compose.yml`, `docker-compose.production.template.yml`, `backend-nodejs/Dockerfile` |
+| SEC-13 | 3.3 | Docker Compose exposed DB/backend ports on `0.0.0.0`, backend running as `root`, Node 18 images, missing Nginx headers / `.dockerignore` env exclusions | MEDIUM/HIGH (P1) | **FIXED** | `docker-compose.yml`, `docker-compose.production.template.yml`, `backend-nodejs/Dockerfile`, `frontend/Dockerfile`, `frontend/nginx.conf`, `frontend/.dockerignore` |
 | SEC-14 | 4.x | Routine developer/operator access to plaintext customer data | ARCHITECTURAL (P2) | **OPEN (Design + Envelope Crypto Utility Delivered)** | `logRedactor.js`, `tenantEnvelopeCrypto.js`, Section 7 below |
+| SEC-15 | Audit | Unconditional CORS `Origin` reflection with credentials & missing rate-limiter on `/setu`, `/delivery`, `/returns`, `/projects`, `/tasks` | HIGH (P1) | **FIXED** | `backend-nodejs/src/utils/corsPolicy.js`, `backend-nodejs/src/server.js`, `backend-nodejs/src/services/realtimeService.js` |
 
 ---
 
@@ -54,8 +55,8 @@ All P0 authentication, authorization, IDOR, and multi-tenant isolation code vuln
 
 ## 4. Test & Verification Summary
 
-- **Phase 1 & Phase 5 Security Verification (`node --test`):**
-  - `test/phase1Security.test.js` + `test/phase5SecurityVerification.test.js` + `test/tenantIsolation.test.js` + 14 other backend Node test suites: **112 passed, 0 failed** (using stubbed Mongoose models/in-process Express/Supertest).
+- **Phase 1, 3 & Phase 5 Security Verification (`node --test`):**
+  - `test/phase1Security.test.js` + `test/phase5SecurityVerification.test.js` + `test/tenantIsolation.test.js` + 14 other backend Node test suites (including CORS policy allowlist verification): **113 passed, 0 failed** (using stubbed Mongoose models/in-process Express/Supertest).
   - *Scope note:* `test/mitraProductService.test.js` has **4 pre-existing baseline failures** (`TypeError: repositoryFactory is not a function`) present at baseline commit `786c2272c88ffc16b29c8433e8bfdc183fea195b` and intentionally tracked in Open Issues rather than altering `mitraProductService.test.js`. Full live-MongoDB E2E against two real database tenants remains to be executed in staging/CI with MongoDB running.
 - **Python Unit Tests (`pytest tests/unit -q`):** **20 passed, 0 failed**.
 - **Frontend Production Build (`npm run build`):** **Succeeded** (Vite production bundle verified).
