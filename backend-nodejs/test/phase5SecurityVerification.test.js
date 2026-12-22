@@ -38,6 +38,7 @@ import {
   resolveMasterKek,
 } from '../src/utils/tenantEnvelopeCrypto.js';
 import { redactUrlQuery, safeErrorSummary } from '../src/utils/logRedactor.js';
+import { isOriginAllowed, strictCorsPreflightMiddleware } from '../src/utils/corsPolicy.js';
 import { USER_ROLES } from '../src/config/constants.js';
 
 import User from '../src/models/User.js';
@@ -427,4 +428,25 @@ test('Phase 4 Crypto & Log Redaction: per-tenant envelope encryption isolates te
   const summary = safeErrorSummary(new Error('Failed with Bearer eyJhbGciOiJIUzI1NiJ9.abc.def and mongodb+srv://u:p@host/db'));
   assert.equal(summary.message.includes('eyJhbGciOiJIUzI1NiJ9'), false);
   assert.equal(summary.message.includes('u:p@host'), false);
+});
+
+test('Phase 3/Audit CORS Policy: rejects untrusted origins and enforces strict domain allowlist', async () => {
+  const prodEnv = { NODE_ENV: 'production', CORS_ORIGINS: '' };
+  assert.equal(isOriginAllowed('https://setu.blackholeinfiverse.com', prodEnv), true);
+  assert.equal(isOriginAllowed('https://ai-crm-sigma-five.vercel.app', prodEnv), true);
+  assert.equal(isOriginAllowed('https://evil.example.com', prodEnv), false);
+  assert.equal(isOriginAllowed('https://evil-blackholeinfiverse.com', prodEnv), false);
+  assert.equal(isOriginAllowed('http://localhost:5173', prodEnv), false);
+
+  const corsApp = express();
+  corsApp.use(strictCorsPreflightMiddleware(prodEnv));
+  corsApp.get('/ping', (_req, res) => res.json({ ok: true }));
+
+  const blocked = await request(corsApp).get('/ping').set('Origin', 'https://evil.example.com');
+  assert.equal(blocked.status, 403);
+  assert.equal(blocked.headers['access-control-allow-origin'], undefined);
+
+  const allowed = await request(corsApp).get('/ping').set('Origin', 'https://setu.blackholeinfiverse.com');
+  assert.equal(allowed.status, 200);
+  assert.equal(allowed.headers['access-control-allow-origin'], 'https://setu.blackholeinfiverse.com');
 });

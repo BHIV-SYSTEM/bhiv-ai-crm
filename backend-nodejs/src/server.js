@@ -24,6 +24,7 @@ import connectDatabase from './config/database.js';
 import bootstrapPlatform from './utils/bootstrapPlatform.js';
 import errorHandler from './middleware/errorHandler.js';
 import { redactUrlQuery } from './utils/logRedactor.js';
+import { createCorsOptions, strictCorsPreflightMiddleware } from './utils/corsPolicy.js';
 import { protect } from './middleware/auth.js';
 import { initRealtime } from './services/realtimeService.js';
 
@@ -79,53 +80,9 @@ connectDatabase().then(() => {
   }
 });
 
-// CORS configuration (MUST be before helmet and everything else to handle preflight)
-const allowedOrigins = [
-  'https://ai-crm-sigma-five.vercel.app',
-  'https://setu.blackholeinfiverse.com',
-  'https://niyantrankendra.blackholeinfiverse.com',
-  'http://localhost:3000',
-  'http://localhost:3001',
-  'http://localhost:5173',
-  'http://localhost:5174',
-  ...(process.env.CORS_ORIGINS?.split(',').map((o) => o.trim()).filter(Boolean) || []),
-];
-
-// Universal CORS & Preflight middleware (runs first for all incoming requests)
-app.use((req, res, next) => {
-  const origin = req.headers.origin;
-  if (origin) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
-    res.setHeader('Access-Control-Allow-Credentials', 'true');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS');
-    const reqHeaders = req.headers['access-control-request-headers'];
-    res.setHeader('Access-Control-Allow-Headers', reqHeaders || 'Content-Type, Authorization, X-Requested-With, Accept, Origin, Cache-Control, Pragma, Expires, ngrok-skip-browser-warning, X-Tenant-Id');
-  }
-  if (req.method === 'OPTIONS') {
-    return res.status(204).end();
-  }
-  next();
-});
-
-const corsOptions = {
-  origin: (origin, callback) => {
-    if (!origin) return callback(null, true);
-    if (allowedOrigins.includes(origin)) return callback(null, true);
-    if (origin.endsWith('.blackholeinfiverse.com') || origin.endsWith('.vercel.app') || origin.includes('blackholeinfiverse')) return callback(null, true);
-    const isDev = (process.env.NODE_ENV || 'development') !== 'production';
-    if (isDev) {
-      const localhostPattern = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
-      if (localhostPattern.test(origin)) return callback(null, true);
-    }
-    return callback(null, true); // Fallback allow to avoid dropping CORS headers
-  },
-  credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin', 'Cache-Control', 'Pragma', 'Expires', 'ngrok-skip-browser-warning', 'X-Tenant-Id'],
-  exposedHeaders: ['Content-Range', 'X-Content-Range'],
-  optionsSuccessStatus: 204,
-};
-
+// Strict CORS configuration (fail closed on untrusted origins; runs before helmet)
+const corsOptions = createCorsOptions();
+app.use(strictCorsPreflightMiddleware());
 app.use(cors(corsOptions));
 app.options('*', cors(corsOptions));
 
@@ -137,7 +94,7 @@ app.use(helmet({
   crossOriginEmbedderPolicy: false,
 }));
 
-// Rate limiting (skipped in local development so HMR/polling never locks out localhost)
+// Rate limiting across all API & integration surfaces (skipped in local dev; healthchecks excluded)
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: 1000,
@@ -147,9 +104,11 @@ const limiter = rateLimit({
   },
   standardHeaders: true,
   legacyHeaders: false,
-  skip: () => (process.env.NODE_ENV || 'development') !== 'production',
+  skip: (req) =>
+    (process.env.NODE_ENV || 'development') !== 'production' ||
+    ['/health', '/api/health', '/api/setu/health', '/setu/health'].includes(req.path),
 });
-app.use('/api/', limiter);
+app.use(['/api/', '/setu', '/v1/setu', '/projects', '/tasks', '/delivery', '/returns', '/agent'], limiter);
 
 // Body parser middleware
 app.use(express.json({ limit: '10mb' }));

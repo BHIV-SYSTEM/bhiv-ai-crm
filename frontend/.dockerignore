@@ -6,4 +6,8 @@ dist
 README.md
 Dockerfile
 .dockerignore
+.env
+.env.local
+.env.*.local
+env
 
