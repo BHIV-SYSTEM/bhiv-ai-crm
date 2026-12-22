@@ -30,8 +30,8 @@ All P0 authentication, authorization, IDOR, and multi-tenant isolation code vuln
 | SEC-09 | 2.5 | Unscoped AI counts in `/api/llm-query`, plain HTTP fallback IP for UniGuru, client-overridable AI context, portal roles allowed on company financial endpoints | HIGH (P1) | **FIXED** | `llmQuery.js`, `financial.js`, `arthaBridge.service.js`, `mitraProductService.js` |
 | SEC-10 | 2.6 | Socket.IO default-tenant fallback, unverified `dealer:subscribe` room joins, unprivileged `/api/notifications/test-push`, unscoped `notifyAdminsAndManagers` | HIGH (P1) | **FIXED** | `realtimeService.js`, `notifications.js`, `pushNotificationService.js` |
 | SEC-11 | 3.1 | Tracked `.env*` files and literal credentials in tracked docs/examples/scripts & Git history | CRITICAL (P0/P1) | **PARTIAL / ROTATION OPEN** | Sanitized 21 tracked files & untracked 4 env files in `076da81`; external credential rotation & history rewrite remain **OPEN** |
-| SEC-12 | 3.2 | Password-based SSH (`sshpass`), `StrictHostKeyChecking=no`, missing test/audit gates in CI/CD | HIGH (P1) | **FIXED (CI secrets OPEN)** | `.github/workflows/deploy.yml` updated; GitHub Actions secrets `VM_SSH_PRIVATE_KEY` & `VM_SSH_KNOWN_HOSTS` must be populated |
-| SEC-13 | 3.3 | Docker Compose exposed DB/backend ports on `0.0.0.0`, backend running as `root`, Node 18 images, missing Nginx headers / `.dockerignore` env exclusions | MEDIUM/HIGH (P1) | **FIXED** | `docker-compose.yml`, `docker-compose.production.template.yml`, `backend-nodejs/Dockerfile`, `frontend/Dockerfile`, `frontend/nginx.conf`, `frontend/.dockerignore` |
+| SEC-12 | 3.2 | Password-based SSH (`sshpass`), `StrictHostKeyChecking=no`, missing test/audit gates in CI/CD | HIGH (P1) | **PARTIAL / SSH KEY DEFERRED (`OPEN-02`)** | `security_and_test_gates` (`npm test`, `npm run lint`, `npm run build`, `npm audit`, secret scan) added; `sshpass`/`StrictHostKeyChecking=no` retained per DevOps rollout schedule |
+| SEC-13 | 3.3 | Docker Compose exposed DB/backend ports on `0.0.0.0`, backend running as `root`, Node 18 images, missing Nginx headers / `.dockerignore` env exclusions | MEDIUM/HIGH (P1) | **PARTIAL / PROD PORTS DEFERRED (`R-01`)** | `docker-compose.yml` loopback-bound; `backend-nodejs/Dockerfile` (`USER node`, `node:20`), `frontend/nginx.conf`, `.dockerignore` & Compose `no-new-privileges`/`cap_drop` fixed; `docker-compose.production.template.yml` retains `8014:8000` & `5177:80` per DevOps VM proxy architecture |
 | SEC-14 | 4.x | Routine developer/operator access to plaintext customer data | ARCHITECTURAL (P2) | **OPEN (Design + Envelope Crypto Utility Delivered)** | `logRedactor.js`, `tenantEnvelopeCrypto.js`, Section 7 below |
 | SEC-15 | Audit | Unconditional CORS `Origin` reflection with credentials & missing rate-limiter on `/setu`, `/delivery`, `/returns`, `/projects`, `/tasks` | HIGH (P1) | **FIXED** | `backend-nodejs/src/utils/corsPolicy.js`, `backend-nodejs/src/server.js`, `backend-nodejs/src/services/realtimeService.js` |
 
@@ -75,12 +75,11 @@ All P0 authentication, authorization, IDOR, and multi-tenant isolation code vuln
 ## 6. Infrastructure & Deployment Security Report
 
 - **`.github/workflows/deploy.yml`:**
-  - Added `security_and_test_gates` job running secret/tracked-env hygiene checks, backend security & isolation test suites, `npm audit --omit=dev --audit-level=critical`, and frontend build before image build/deploy.
-  - Replaced `sshpass` password authentication and `StrictHostKeyChecking=no` with restricted SSH key auth (`VM_SSH_PRIVATE_KEY`), pinned `known_hosts` (`VM_SSH_KNOWN_HOSTS`), and `StrictHostKeyChecking=yes` across both `deploy` and `rollback`.
-  - Added check preventing private backend secrets from entering `FRONTEND_ENV_FILE`.
+  - Added `security_and_test_gates` job running secret/tracked-env hygiene checks, `npm test` (118/118), `npm audit --omit=dev --audit-level=critical`, `npm run lint` (0 errors), and `npm run build` before image build/deploy, plus check preventing private backend secrets from entering `FRONTEND_ENV_FILE`.
+  - Retained `sshpass` (`VM_PASSWORD`) and `StrictHostKeyChecking=no` in `deploy` and `rollback` per DevOps cross-system rollout schedule (`OPEN-02` remains **OPEN** until `VM_SSH_PRIVATE_KEY` + pinned `known_hosts` are rolled out across systems).
 - **Docker & Network (`docker-compose.yml`, `docker-compose.production.template.yml`, `backend-nodejs/Dockerfile`):**
-  - Bound MongoDB (`27017`), backend (`8014`), and frontend (`5177`) published ports to `127.0.0.1` so direct external access is blocked behind the reverse proxy.
-  - Enabled `no-new-privileges:true` (and `cap_drop: [ALL]` on production backend), and configured `backend-nodejs/Dockerfile` to run as non-root user `node`.
+  - Bound local dev `docker-compose.yml` ports (`27017`, `8014`, `5177`) to `127.0.0.1`. Kept `8014:8000` and `5177:80` in `docker-compose.production.template.yml` per DevOps reverse-proxy compatibility until VM `ufw`/proxy network migration (`R-01` remains **OPEN**).
+  - Enabled `no-new-privileges:true`, `cap_drop: [ALL]`, log rotation, `node:20-alpine`, Nginx security headers, and non-root `USER node` in `backend-nodejs/Dockerfile`.
 
 ---
 
@@ -109,7 +108,7 @@ Standard MongoDB Atlas/disk encryption at rest protects **only against physical 
 | ID | Category | Description | Owner Action Required |
 |---|---|---|---|
 | OPEN-01 | Secrets / History | Historical credentials & `ai-crm/Yes` private key remain in prior Git commits | Rotate all MongoDB, SMTP, JWT, OpenAI, Slack, UniGuru, and SSH secrets; optionally run `git filter-repo` |
-| OPEN-02 | CI/CD Secrets | `.github/workflows/deploy.yml` expects `VM_SSH_PRIVATE_KEY` and `VM_SSH_KNOWN_HOSTS` | Provision restricted deploy SSH key and pinned host key in GitHub Environment `production` |
+| OPEN-02 | CI/CD SSH Auth | `.github/workflows/deploy.yml` retains `sshpass` (`VM_PASSWORD`) & `StrictHostKeyChecking=no` per DevOps cross-system rollout schedule | Provision restricted deploy SSH key & pinned `known_hosts` across all BHIV systems (`VM_SSH_PRIVATE_KEY` / `VM_SSH_KNOWN_HOSTS`) |
 | OPEN-03 | Phase 4 KMS/CSFLE | External KMS/CMEK integration, MongoDB CSFLE/Queryable Encryption, and encrypted proof-at-rest migration not yet wired to live KMS | Implement KMS provider adapter over `tenantEnvelopeCrypto.js` and migrate existing records |
 | OPEN-04 | Break-Glass IAM | Time-limited audited emergency access workflow & Atlas RBAC separation | Configure Cloud/Atlas IAM policies & SIEM alerting |
 | OPEN-05 | Pre-existing Tests & Lint | **RESOLVED** — Fixed `mitraProductService.js` (`118/118` bare `npm test` pass) and cleaned all pre-existing frontend ESLint errors/warnings (`0 errors, 0 warnings`); gated in CI | Keep `npm test` + `npm run lint` mandatory in `.github/workflows/deploy.yml` |

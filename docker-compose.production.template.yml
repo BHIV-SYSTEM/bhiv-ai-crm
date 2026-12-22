@@ -3,27 +3,26 @@ services:
     image: bhiv/crm-backend:IMG_TAG
     container_name: crm_backend
     restart: unless-stopped
-    # Bind production services to loopback behind the TLS reverse proxy.
-    # NOTE: Ensure upstream nginx.ssl.conf targets 127.0.0.1:8014 / :5177 (or shared Docker network) before applying on VM.
     ports:
-      - "127.0.0.1:8014:8000"
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
+      # Exposed for upstream TLS reverse proxy (setu.blackholeinfiverse.com); restrict port 8014 at VM firewall to proxy IP only
+      - "8014:8000"
     env_file:
       - .env
     environment:
       - MONGODB_URL=${MONGODB_URL}
     volumes:
       - ./logs:/app/logs
+    networks:
+      - crm_network
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "5"
-    networks:
-      - crm_network
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 15s
@@ -36,7 +35,10 @@ services:
     container_name: crm_frontend
     restart: unless-stopped
     ports:
-      - "127.0.0.1:5177:80"
+      # Exposed for upstream TLS reverse proxy (setu.blackholeinfiverse.com); restrict port 5177 at VM firewall to proxy IP only
+      - "5177:80"
+    networks:
+      - crm_network
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -51,8 +53,6 @@ services:
       options:
         max-size: "10m"
         max-file: "5"
-    networks:
-      - crm_network
     depends_on:
       backend:
         condition: service_healthy
