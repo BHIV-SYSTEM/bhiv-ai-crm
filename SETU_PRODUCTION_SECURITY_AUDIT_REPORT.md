@@ -116,7 +116,8 @@ The live production SETU stack currently runs as two containers (`crm_backend` a
 
 ## Deliverable 8: Verification Evidence (Local Branch & Merged `main`)
 
-- **Backend Security & Regression Suite (`npm test` across all 18 `test/*.test.js` suites including `phase1Security.test.js`, `phase5SecurityVerification.test.js`, `tenantIsolation.test.js`, `mitraProductService.test.js`, and CORS policy tests):** **118 passed, 0 failed**.
+- **Backend Security & Regression Suite (`npm test` across all 19 suites including `phase1Security.test.js`, `phase5SecurityVerification.test.js` with HTTP + Socket.IO two-tenant isolation, `tenantIsolation.test.js`, `mitraProductService.test.js`, `pmcLifecycle.test.js`, and CORS policy tests):** **125 passed, 0 failed, 0 skipped** (in-process with stubbed Mongoose models).
+- **Live VM Deployment Proof (`2026-12-23`, confirmed by DevOps):** `crm_backend` running `bhiv/crm-backend:fb9f701` (`Up 24 hours (healthy)`), `crm_frontend` running `bhiv/crm-frontend:fb9f701` (`Up 24 hours`), matching `RELEASE_HISTORY.md` entry `2026-12-22 11:53:44 UTC | fb9f701 | SUCCESS | Stable deployment`, and live `https://setu.blackholeinfiverse.com/api/health` returning `200 healthy`.
 - **Python Unit Tests (`pytest tests/unit -q`):** **20 passed, 0 failed**.
 - **Frontend ESLint (`npm run lint`) & Production Build (`npm run build`):** **Passed** (`eslint` exited 0 with 0 errors and 0 warnings; `vite build` succeeded with 0 backend secrets in `frontend/dist`).
 - **YAML Schema Validation:** `docker-compose.yml`, `docker-compose.production.template.yml`, and `.github/workflows/deploy.yml` passed `yaml.safe_load`.
