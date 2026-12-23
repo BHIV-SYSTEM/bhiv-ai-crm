@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import express from 'express';
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
@@ -39,6 +40,11 @@ import {
 } from '../src/utils/tenantEnvelopeCrypto.js';
 import { redactUrlQuery, safeErrorSummary } from '../src/utils/logRedactor.js';
 import { isOriginAllowed, strictCorsPreflightMiddleware } from '../src/utils/corsPolicy.js';
+import {
+  initRealtime,
+  emitOrderEvent,
+  emitConversationMessage,
+} from '../src/services/realtimeService.js';
 import { USER_ROLES } from '../src/config/constants.js';
 
 import User from '../src/models/User.js';
@@ -450,4 +456,100 @@ test('Phase 3/Audit CORS Policy: rejects untrusted origins and enforces strict d
   const allowed = await request(corsApp).get('/ping').set('Origin', 'https://setu.blackholeinfiverse.com');
   assert.equal(allowed.status, 200);
   assert.equal(allowed.headers['access-control-allow-origin'], 'https://setu.blackholeinfiverse.com');
+});
+
+test('Phase 5 Cross-Tenant Isolation (Socket.IO): enforces auth, blocks cross-tenant dealer:subscribe, and isolates events', async () => {
+  await withPhase5Harness(async ({ tokenAdminA, tokenAdminB }) => {
+    const origDealerFindOne = Dealer.findOne;
+    Dealer.findOne = (q) =>
+      chainQuery(
+        String(q?._id) === String(IDS.dealerB) && q?.tenant_id === TENANT_B
+          ? { _id: IDS.dealerB, tenant_id: TENANT_B, customerUserId: IDS.customerB }
+          : null
+      );
+
+    const server = http.createServer();
+    const io = initRealtime(server);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    const baseUrl = `http://127.0.0.1:${port}/socket.io/?EIO=4&transport=polling`;
+
+    const connectPolling = async (token) => {
+      const openRes = await fetch(baseUrl);
+      const openBody = await openRes.text();
+      assert.equal(openBody.startsWith('0'), true);
+      const { sid } = JSON.parse(openBody.slice(1));
+
+      const connectPacket = token ? `40${JSON.stringify({ token })}` : '40';
+      await fetch(`${baseUrl}&sid=${encodeURIComponent(sid)}`, {
+        method: 'POST',
+        body: connectPacket,
+      });
+
+      const pollRes = await fetch(`${baseUrl}&sid=${encodeURIComponent(sid)}`);
+      const pollText = await pollRes.text();
+      return { sid, pollText };
+    };
+
+    try {
+      // 1. Missing token rejected by Socket.IO auth middleware
+      const unauth = await connectPolling(null);
+      assert.match(unauth.pollText, /^44.*"Unauthorized: missing token"/);
+
+      // 2. Database outage fails closed for Socket.IO auth
+      mongoose.connection.readyState = 0;
+      const dbDown = await connectPolling(tokenAdminA);
+      assert.match(dbDown.pollText, /^44.*"Unauthorized: database unavailable"/);
+      mongoose.connection.readyState = 1;
+
+      // 3. Company A and Company B authenticate cleanly
+      const clientA = await connectPolling(tokenAdminA);
+      assert.match(clientA.pollText, /^40/);
+      const clientB = await connectPolling(tokenAdminB);
+      assert.match(clientB.pollText, /^40/);
+
+      // 4. Company A cannot subscribe to Company B dealer room (cross-tenant rejection)
+      await fetch(`${baseUrl}&sid=${encodeURIComponent(clientA.sid)}`, {
+        method: 'POST',
+        body: `420${JSON.stringify(['dealer:subscribe', String(IDS.dealerB)])}`,
+      });
+      const subAckA = await (await fetch(`${baseUrl}&sid=${encodeURIComponent(clientA.sid)}`)).text();
+      assert.match(subAckA, /^430/);
+      const [ackPayloadA] = JSON.parse(subAckA.slice(3));
+      assert.equal(ackPayloadA.ok, false);
+      assert.match(ackPayloadA.error, /Forbidden/);
+
+      // 5. Company B subscribes cleanly to its own dealer room
+      await fetch(`${baseUrl}&sid=${encodeURIComponent(clientB.sid)}`, {
+        method: 'POST',
+        body: `421${JSON.stringify(['dealer:subscribe', String(IDS.dealerB)])}`,
+      });
+      const subAckB = await (await fetch(`${baseUrl}&sid=${encodeURIComponent(clientB.sid)}`)).text();
+      assert.match(subAckB, /^431/);
+      const [ackPayloadB] = JSON.parse(subAckB.slice(3));
+      assert.equal(ackPayloadB.ok, true);
+
+      // 6. Events emitted for Tenant B arrive only on Tenant B socket, never on Tenant A socket
+      const pollWaitA = fetch(`${baseUrl}&sid=${encodeURIComponent(clientA.sid)}`, {
+        signal: AbortSignal.timeout(350),
+      }).then((r) => r.text()).catch(() => '');
+
+      const pollWaitB = fetch(`${baseUrl}&sid=${encodeURIComponent(clientB.sid)}`, {
+        signal: AbortSignal.timeout(1500),
+      }).then((r) => r.text());
+
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      emitOrderEvent(TENANT_B, 'order:created', { order: { _id: IDS.orderB } });
+      emitConversationMessage(TENANT_B, IDS.dealerB, { body: 'Tenant B secret reply' });
+
+      const [receivedA, receivedB] = await Promise.all([pollWaitA, pollWaitB]);
+      assert.equal(receivedA.includes('order:created'), false);
+      assert.equal(receivedA.includes('Tenant B secret reply'), false);
+      assert.equal(receivedB.includes('order:created') || receivedB.includes('Tenant B secret reply'), true);
+    } finally {
+      Dealer.findOne = origDealerFindOne;
+      await new Promise((resolve) => io.close(() => resolve()));
+      await new Promise((resolve) => server.close(() => resolve()));
+    }
+  });
 });

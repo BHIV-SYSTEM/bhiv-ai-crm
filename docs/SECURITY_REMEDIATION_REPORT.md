@@ -56,7 +56,7 @@ All P0 authentication, authorization, IDOR, and multi-tenant isolation code vuln
 ## 4. Test & Verification Summary
 
 - **Phase 1, 3 & Phase 5 Security & Regression Verification (`npm test`):**
-  - Full backend Node test suite (`node --test test/*.test.js`, 18 suites including `phase1Security.test.js`, `phase5SecurityVerification.test.js`, `tenantIsolation.test.js`, `mitraProductService.test.js`, and CORS policy tests): **118 passed, 0 failed** (using stubbed Mongoose models/in-process Express/Supertest).
+  - Full backend Node test suite (`node --test`, 19 test suites including `phase1Security.test.js`, `phase5SecurityVerification.test.js` — covering HTTP APIs and Socket.IO two-tenant isolation — `tenantIsolation.test.js`, `mitraProductService.test.js`, `pmcLifecycle.test.js`, and CORS policy tests): **125 passed, 0 failed** (using stubbed Mongoose models/in-process Express/Supertest + local Socket.IO HTTP polling server).
   - *Scope note:* `mitraProductService.js` was updated so `executeMitraProduct` supports both repository factory functions and direct repository objects (`repositoryFactory`), resolving all 4 baseline failures from commit `786c2272c88ffc16b29c8433e8bfdc183fea195b`. Full live-MongoDB E2E against two real database tenants remains to be executed in staging/CI with MongoDB running.
 - **Python Unit Tests (`pytest tests/unit -q`):** **20 passed, 0 failed**.
 - **Frontend Production Build (`npm run build`):** **Succeeded** (Vite production bundle verified).
@@ -112,7 +112,7 @@ Standard MongoDB Atlas/disk encryption at rest protects **only against physical 
 | OPEN-03 | Phase 4 KMS/CSFLE | External KMS/CMEK integration, MongoDB CSFLE/Queryable Encryption, and encrypted proof-at-rest migration not yet wired to live KMS | Implement KMS provider adapter over `tenantEnvelopeCrypto.js` and migrate existing records |
 | OPEN-04 | Break-Glass IAM | Time-limited audited emergency access workflow & Atlas RBAC separation | Configure Cloud/Atlas IAM policies & SIEM alerting |
 | OPEN-05 | Pre-existing Tests & Lint | **RESOLVED** — Fixed `mitraProductService.js` (`118/118` bare `npm test` pass) and cleaned all pre-existing frontend ESLint errors/warnings (`0 errors, 0 warnings`); gated in CI | Keep `npm test` + `npm run lint` mandatory in `.github/workflows/deploy.yml` |
-| OPEN-06 | Live DB E2E & PR | Two-tenant live MongoDB E2E run, Socket.IO live server test, and independent peer code review | Run live staging verification against MongoDB, open PR, complete independent security review |
+| OPEN-06 | Live DB E2E & PR | Two-tenant live MongoDB E2E run (automated in-process API & Socket.IO two-tenant tests pass with stubs) and independent peer code review | Run live staging verification against two real MongoDB tenants and complete independent security review |
 | OPEN-07 | Transitive NPM CVEs | Non-breaking `npm audit fix` applied, but critical advisories remain in transitive deps requiring major/breaking upgrades (`mongoose@8`->`mongodb`, `pdfjs-dist`/`canvas`->`@mapbox/node-pre-gyp`->`tar`); CI audit steps set `continue-on-error: true` to stay visible without blocking deploy | Schedule and regression-test `mongoose@9` / `pdfjs-dist` upgrades (or remove `canvas` optional binary chain), then drop `continue-on-error: true` |
 
 ---
